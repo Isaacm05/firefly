@@ -98,3 +98,8 @@ def test_no_typed_instruction_leaves_request_alone(monkeypatch):
 def test_typed_instruction_only_touches_valid_plan_bodies(monkeypatch, path, raw):
     monkeypatch.setitem(app._typed, "instruction", "open settings")
     assert app._with_typed_instruction(path, raw) is raw
+
+
+def test_test_input_header_name_is_stable():
+    # the Mac bar's test field sends this header so its text beats the terminal override
+    assert app.TEST_INPUT_HEADER == "X-Firefly-Test-Input"
