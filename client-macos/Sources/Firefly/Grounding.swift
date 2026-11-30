@@ -37,9 +37,9 @@ final class GroundingClient {
         baseURL = ((try? await session.data(for: req))?.1 as? HTTPURLResponse) != nil ? candidate : nil
     }
 
-    func plan(instruction: String, imageBase64: String) async throws -> PlanResponse {
+    func plan(instruction: String, imageBase64: String, testInput: Bool = false) async throws -> PlanResponse {
         guard let baseURL else { try await Task.sleep(nanoseconds: 700_000_000); return try Mock.plan() }
-        return try await post(baseURL, "plan", ["instruction": instruction, "image": imageBase64])
+        return try await post(baseURL, "plan", ["instruction": instruction, "image": imageBase64], testInput: testInput)
     }
 
     func locate(step: Step, imageBase64: String) async throws -> LocateResponse {
@@ -51,10 +51,11 @@ final class GroundingClient {
         return try await post(baseURL, "locate", body)
     }
 
-    private func post<T: Decodable>(_ base: URL, _ path: String, _ body: [String: Any]) async throws -> T {
+    private func post<T: Decodable>(_ base: URL, _ path: String, _ body: [String: Any], testInput: Bool = false) async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if testInput { req.setValue("1", forHTTPHeaderField: "X-Firefly-Test-Input") }  // bar test field beats the backend terminal
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data, resp: URLResponse
         do { (data, resp) = try await session.data(for: req) } catch { throw GroundingError.network }

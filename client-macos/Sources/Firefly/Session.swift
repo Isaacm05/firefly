@@ -76,7 +76,7 @@ final class SessionController: ObservableObject {
         overlay.showFinding(on: screen)
         do {
             let image = try await Capture.jpegBase64(of: screen)
-            let plan = try await client.plan(instruction: instruction, imageBase64: image)
+            let plan = try await client.plan(instruction: instruction, imageBase64: image, testInput: true)
             guard !plan.steps.isEmpty else { return fail(Message.noSteps) }
             steps = plan.steps
             index = 0

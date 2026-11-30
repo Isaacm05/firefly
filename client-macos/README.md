@@ -94,3 +94,14 @@ swift build && .build/debug/Firefly --selftest     # decoding, coordinate mappin
 Voice (speech to text, issue #54) and multi-monitor (only the screen under the mouse is sent). Key presses
 only advance a step after Input Monitoring is allowed; mouse clicks work without it. Distribution: the app is
 ad-hoc signed, so another Mac needs right-click, Open the first time (no Developer ID or notarization yet).
+
+## Test-only typed input
+
+The bar can show a field for typing what the helper said, a stand-in for speech-to-text. It is off by default:
+
+```bash
+defaults write edu.purdue.firefly.mac testInput -bool true     # on
+defaults delete edu.purdue.firefly.mac testInput               # off
+```
+
+Or launch with `FIREFLY_TEST_INPUT=1`. The text goes to /plan with an `X-Firefly-Test-Input` header, which the local backend lets beat a line typed in its terminal (needs the backend change from the sibling PR). Remove it when real speech-to-text lands (#54).
