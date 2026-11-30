@@ -212,12 +212,22 @@ struct BarButton: View {
     }
 }
 
+/// The bar's typed field is off unless asked for: `defaults write edu.purdue.firefly.mac testInput -bool true`
+/// (undo with `defaults delete edu.purdue.firefly.mac testInput`) or launch with FIREFLY_TEST_INPUT=1.
+enum TestInput {
+    static var enabled: Bool {
+        ProcessInfo.processInfo.environment["FIREFLY_TEST_INPUT"] == "1" || UserDefaults.standard.bool(forKey: "testInput")
+    }
+}
+
 /// The floating bar while Firefly is live (frame 03): status and waveform on the left, then Read aloud,
-/// Settings and Stop.
+/// Settings and Stop. The typed field stands in for the helper's voice until speech is wired in.
 struct ControlBar: View {
     @ObservedObject var session: SessionController
     @ObservedObject private var ui = UIState.shared
     var openSettings: () -> Void = {}
+    @State private var text = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -225,6 +235,12 @@ struct ControlBar: View {
             Text(session.status).font(.system(size: 14, weight: .medium)).foregroundColor(Lime.ink).lineLimit(1)
             Waveform().padding(.leading, 4)
             Spacer(minLength: 12)
+            if TestInput.enabled {
+                TextField("Test: type what your helper said", text: $text)
+                    .textFieldStyle(.plain).font(.system(size: 13)).focused($focused).onSubmit(go)
+                    .padding(.horizontal, 14).frame(width: 200, height: 32)
+                    .background(Capsule().fill(Lime.tint))
+            }
             Rectangle().fill(Lime.hair).frame(width: 1, height: 18).padding(.horizontal, 2)
             BarButton(title: "Read aloud", icon: AnyView(Image(systemName: "speaker.wave.1").font(.system(size: 14))),
                       action: { session.readCurrentAloud() })
@@ -236,8 +252,12 @@ struct ControlBar: View {
         .padding(.leading, 18).padding(.trailing, 7).frame(height: 48)
         .background(RoundedRectangle(cornerRadius: 20).fill(Lime.card).shadow(color: Lime.shadow, radius: 12, y: 6))
         .padding(.horizontal, 24).padding(.bottom, 36).padding(.top, 8)
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { focused = true } }
     }
 
+    private func go() {
+        session.submit(text); text = ""
+    }
 }
 
 /// Frame 05: shown for a few seconds after Stop.

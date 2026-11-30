@@ -50,3 +50,14 @@ open --env FIREFLY_API_URL=http://127.0.0.1:8000 build/Firefly.app
 
 Voice (speech to text) and the settings window; multi-monitor sends only the screen under the mouse.
 Key presses only advance a step after Input Monitoring is allowed; mouse clicks work without it.
+
+## Test-only typed input
+
+The bar can show a field for typing what the helper said, a stand-in for speech-to-text. It is off by default:
+
+```bash
+defaults write edu.purdue.firefly.mac testInput -bool true     # on
+defaults delete edu.purdue.firefly.mac testInput               # off
+```
+
+Or launch with `FIREFLY_TEST_INPUT=1`. The text goes to /plan with an `X-Firefly-Test-Input` header, which the local backend lets beat a line typed in its terminal. Remove it when real speech-to-text lands.
