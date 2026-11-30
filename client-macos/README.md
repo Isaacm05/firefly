@@ -40,7 +40,7 @@ open build/Firefly.app
    "Live: connected to the grounding API" when it finds the backend, or "Mock mode" when it does not.
 2. The first time, macOS asks for Screen Recording. Allow Firefly in System Settings, Privacy & Security,
    Screen Recording, then open Firefly again.
-3. The bar appears at the bottom of the screen. Say or type the instruction (see above), and a ring,
+3. The bar appears at the bottom of the screen. Type the instruction in the backend terminal (see above), and a ring,
    lantern and firefly point at the target.
 4. Click the target yourself. The ring turns green and Firefly moves to the next step, then "All done!".
    The app only notices that a click happened; it never reads what you type.
