@@ -103,7 +103,9 @@ def lambda_handler(event, context):
 
 # Stand-in for speech-to-text during local demos: the last instruction typed into this
 # terminal replaces the one the client sends to /plan. Local server only, never on Lambda.
+# A client that sends the header below (the Mac bar's test field) wins over the terminal.
 _typed = {"instruction": None}
+TEST_INPUT_HEADER = "X-Firefly-Test-Input"
 
 
 def _read_typed_instructions():
@@ -135,7 +137,9 @@ def _with_typed_instruction(path, raw):
 class _LocalHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        raw = _with_typed_instruction(self.path, self.rfile.read(length))
+        raw = self.rfile.read(length)
+        if not self.headers.get(TEST_INPUT_HEADER):
+            raw = _with_typed_instruction(self.path, raw)
         status, payload = handle(self.path, raw)
         data = json.dumps(payload).encode()
         self.send_response(status)
