@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Click-through overlay that draws the "lantern" highlight: a warm pool of light, a ring around the
 /// target, and a firefly that flies in, taps it and fades, on a loop. It never takes a click.
@@ -61,10 +62,33 @@ final class HighlightView: NSView {
 
     override var isFlipped: Bool { true }
 
+    // Follow light/dark like the rest of the app: the card colours come from the Lime palette.
+    private var cardColor: NSColor { NSColor(Lime.card) }
+    private var inkColor: NSColor { NSColor(Lime.ink) }
+    private var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+    private var labelColor: NSColor { NSColor(Lime.text2) }
+
+    /// Fills a rounded card with the mockup's soft shadow (0 18px 44px; 14% black, 55% in dark).
+    private func fillCard(_ r: CGRect, radius: CGFloat) -> NSBezierPath {
+        let box = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(isDark ? 0.55 : 0.14)
+        shadow.shadowBlurRadius = 30
+        shadow.shadowOffset = NSSize(width: 0, height: -14)
+        shadow.set()
+        cardColor.setFill()
+        box.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return box
+    }
+
     func configure(mode: Mode, target: Target?) {
         self.mode = mode
         self.target = target
-        if mode == .showing { started = CACurrentMediaTime() }
+        if mode == .showing {
+            started = CACurrentMediaTime()
+        }
         needsDisplay = true
     }
 
@@ -89,8 +113,7 @@ final class HighlightView: NSView {
         if mode == .showing {
             drawFirefly(ctx, to: center, t: now)
             if AppSettings.shared.showCaptions {
-                drawChip(target.instruction)
-                if target.needsCaption { drawCaption(target, near: rect) }
+                drawLabel(target, near: rect)
             }
         } else if mode == .confirmed {
             drawDone(above: rect)
@@ -99,9 +122,9 @@ final class HighlightView: NSView {
 
     private func drawPool(_ ctx: CGContext, at c: CGPoint, t: Double) {
         let breathe = 0.85 + 0.15 * sin(t * 2.5)
-        let colors = [accent.withAlphaComponent(0.34 * breathe).cgColor, accent.withAlphaComponent(0).cgColor] as CFArray
+        let colors = [accent.withAlphaComponent(0.2 * breathe).cgColor, accent.withAlphaComponent(0).cgColor] as CFArray
         guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
-        ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: 190, options: [])
+        ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: 170, options: [])
     }
 
     private func drawRing(_ ctx: CGContext, rect: CGRect) {
@@ -124,7 +147,10 @@ final class HighlightView: NSView {
         let fly = 1.4, tap = 0.35, fade = 0.3, rest = 1.2
         let cycle = fly + tap + fade + rest
         let u = t.truncatingRemainder(dividingBy: cycle)
-        let start = CGPoint(x: max(60, c.x - 380), y: max(90, c.y - 260))
+        // The firefly always takes off from the mouse as it is now, so the whole path follows it.
+        let m = NSEvent.mouseLocation
+        let f = window?.frame ?? .zero
+        let start = window == nil ? CGPoint(x: max(60, c.x - 380), y: max(90, c.y - 260)) : CGPoint(x: m.x - f.minX, y: f.maxY - m.y)
         func pos(_ p: Double) -> CGPoint {
             let e = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2          // ease in-out
             let ctl = CGPoint(x: (start.x + c.x) / 2 - 40, y: min(start.y, c.y) - 90)
@@ -139,15 +165,23 @@ final class HighlightView: NSView {
         else if u < fly + tap + fade { alpha = 1 - (u - fly - tap) / fade }
         else { return }
 
-        if u < fly {                                                   // trail
-            for k in 1...14 {
-                let p = max(0, progress - Double(k) * 0.022)
-                let q = pos(p)
-                let a = (1 - Double(k) / 15) * 0.5
-                accent.withAlphaComponent(a).setFill()
-                let r = 5.0 * (1 - Double(k) / 18)
-                NSBezierPath(ovalIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)).fill()
+        if u < fly {                                                   // trail: one unbroken ribbon, thin at the tail
+            let n = 40, span = 0.3
+            ctx.saveGState()
+            ctx.setAlpha(0.55)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)     // segments overlap, so draw opaque and fade the layer once
+            ctx.setLineCap(.round)
+            ctx.setStrokeColor(accent.cgColor)
+            for k in 0..<n {
+                let a = pos(max(0, progress - span * Double(k + 1) / Double(n)))
+                let b = pos(max(0, progress - span * Double(k) / Double(n)))
+                ctx.setLineWidth(1.5 + 4.5 * (1 - Double(k) / Double(n)))
+                ctx.move(to: a)
+                ctx.addLine(to: b)
+                ctx.strokePath()
             }
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
         }
         if u >= fly && u < fly + tap {                                 // ripple
             let rp = (u - fly) / tap
@@ -168,34 +202,25 @@ final class HighlightView: NSView {
 
     // MARK: chips
 
-    private func drawChip(_ instruction: String) {
-        let helper = NSAttributedString(string: "Helper  ", attributes: [.font: NSFont.systemFont(ofSize: 15 * sc, weight: .semibold), .foregroundColor: ink])
-        let say = NSAttributedString(string: "“\(instruction)”", attributes: [.font: NSFont.systemFont(ofSize: 15 * sc, weight: .medium), .foregroundColor: ink])
-        let line = NSMutableAttributedString(attributedString: helper)
-        line.append(say)
+    /// One pill beside the target: what the helper said, plus the extra hint when there is one.
+    private func drawLabel(_ t: Target, near rect: CGRect) {
+        let line = NSMutableAttributedString(string: t.instruction, attributes: [.font: NSFont.systemFont(ofSize: 15 * sc, weight: .medium), .foregroundColor: inkColor])
+        if t.needsCaption {
+            line.append(NSAttributedString(string: "   " + t.caption, attributes: [.font: NSFont.systemFont(ofSize: 15 * sc), .foregroundColor: labelColor]))
+        }
         let size = line.size()
-        let r = CGRect(x: 24, y: 46, width: size.width + 36, height: size.height + 14)
-        NSColor.white.setFill()
-        NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12).fill()
-        line.draw(at: CGPoint(x: r.minX + 18, y: r.midY - size.height / 2))
-    }
-
-    private func drawCaption(_ t: Target, near rect: CGRect) {
-        let title = NSAttributedString(string: t.instruction, attributes: [.font: NSFont.systemFont(ofSize: 17 * sc, weight: .semibold), .foregroundColor: ink])
-        let body = NSAttributedString(string: t.caption, attributes: [.font: NSFont.systemFont(ofSize: 14 * sc), .foregroundColor: ink])
-        let w = max(title.size().width, body.size().width) + 32
-        let h = title.size().height + body.size().height + 28
+        let h = size.height + 18
+        let w = size.width + 56
         var x = rect.maxX - w + 10
         var y = rect.minY - h - 22
-        if y < 90 { y = rect.maxY + 22 }
+        if y < 60 { y = rect.maxY + 22 }
         x = min(max(16, x), bounds.maxX - w - 16)
         let r = CGRect(x: x, y: y, width: w, height: h)
-        NSColor.white.setFill()
-        let box = NSBezierPath(roundedRect: r, xRadius: 18, yRadius: 18)
-        box.fill()
+        let box = fillCard(r, radius: h / 2)
         accent.setStroke(); box.lineWidth = 2; box.stroke()
-        title.draw(at: CGPoint(x: r.minX + 16, y: r.minY + 12))
-        body.draw(at: CGPoint(x: r.minX + 16, y: r.minY + 12 + title.size().height + 2))
+        NSColor(Lime.amber).setFill()
+        NSBezierPath(ovalIn: CGRect(x: r.minX + 18, y: r.midY - 5, width: 10, height: 10)).fill()
+        line.draw(at: CGPoint(x: r.minX + 38, y: r.midY - size.height / 2))
     }
 
     private func drawDone(above rect: CGRect) {

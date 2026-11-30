@@ -15,7 +15,6 @@ final class GroundingClient {
     private let forcedMock: Bool
     private let configuredURL: URL?
     private let session: URLSession
-    private var mockLocateCalls = 0
 
     init(env: [String: String] = ProcessInfo.processInfo.environment) {
         forcedMock = env["FIREFLY_MOCK"] == "1"
@@ -46,7 +45,6 @@ final class GroundingClient {
     func locate(step: Step, imageBase64: String) async throws -> LocateResponse {
         guard let baseURL else {
             try await Task.sleep(nanoseconds: 500_000_000)
-            mockLocateCalls += 1
             return try Mock.locate()
         }
         let body: [String: Any] = ["step": ["label": step.label, "instruction": step.instruction], "image": imageBase64]

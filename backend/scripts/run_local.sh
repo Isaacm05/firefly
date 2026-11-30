@@ -4,5 +4,5 @@
 # terminal and press Enter: the next /plan uses it in place of the instruction the client sends.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -d .venv ] || { python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt; }
+[ -d .venv ] || { python3 -m venv .venv && .venv/bin/pip install -q -r src/requirements.txt; }
 exec .venv/bin/python src/app.py

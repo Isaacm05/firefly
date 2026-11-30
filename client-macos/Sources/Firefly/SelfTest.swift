@@ -72,6 +72,22 @@ enum RenderPreview {
             save(ControlBar(session: session).frame(width: 980), "bar")
             save(SettingsView(), "settings")
             save(SettingsView(initialTab: 1), "settings-voice")
+            // the on-screen highlight, over a stand-in screen
+            let hv = HighlightView(frame: NSRect(x: 0, y: 0, width: 900, height: 520))
+            hv.configure(mode: .showing, target: Target(x: 0.62, y: 0.55, w: 0.14, h: 0.1, label: "Print", instruction: "Click Print",
+                                                       caption: "Bottom right of the window", needsCaption: true, confidence: 0.9))
+            if let rep = hv.bitmapImageRepForCachingDisplay(in: hv.bounds) {
+                hv.cacheDisplay(in: hv.bounds, to: rep)
+                let img = NSImage(size: hv.bounds.size)
+                img.lockFocus()
+                (scheme == .dark ? NSColor(srgbRed: 0.18, green: 0.18, blue: 0.19, alpha: 1) : NSColor(srgbRed: 0.85, green: 0.86, blue: 0.88, alpha: 1)).setFill()
+                NSRect(origin: .zero, size: hv.bounds.size).fill()
+                rep.draw(in: NSRect(origin: .zero, size: hv.bounds.size))
+                img.unlockFocus()
+                if let tiff = img.tiffRepresentation, let r2 = NSBitmapImageRep(data: tiff), let png = r2.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: "\(dir)/highlight-\(name).png"))
+                }
+            }
         }
         print("rendered into \(dir)")
     }

@@ -53,7 +53,7 @@ enum Lime {
     static let crit = Color(light: Color(hex: 0xC0392B), dark: Color(hex: 0xFF8F84))
     static let lime = Color(hex: 0xC8F03C)
     static let amber = Color(hex: 0xFFB63D)
-    static let shadow = Color(light: Color.black.opacity(0.16), dark: Color.black.opacity(0.5))
+    static let shadow = Color(light: Color.black.opacity(0.14), dark: Color.black.opacity(0.55))
 }
 
 struct PillStyle: ButtonStyle {
@@ -158,12 +158,11 @@ struct StartCard: View {
             }
         }
         .padding(28).frame(width: 380)
-        .background(RoundedRectangle(cornerRadius: 26).fill(Lime.card))
+        .background(RoundedRectangle(cornerRadius: 26).fill(Lime.card).shadow(color: Lime.shadow, radius: 12, y: 6))
         .background(alignment: .topLeading) {                                  // the arrow that points at the icon
             RoundedRectangle(cornerRadius: 3).fill(Lime.card).frame(width: 16, height: 16)
                 .rotationEffect(.degrees(45)).offset(x: arrowX - 8, y: -7)
         }
-        .shadow(color: Lime.shadow, radius: 12, y: 6)
         .padding(.horizontal, 24).padding(.bottom, 40).padding(.top, 14)
     }
 }
@@ -214,7 +213,7 @@ struct BarButton: View {
 }
 
 /// The floating bar while Firefly is live (frame 03): status and waveform on the left, then Read aloud,
-/// Settings and Stop. 
+/// Settings and Stop.
 struct ControlBar: View {
     @ObservedObject var session: SessionController
     @ObservedObject private var ui = UIState.shared
@@ -235,9 +234,34 @@ struct ControlBar: View {
                       kind: .danger, action: { session.stop() })
         }
         .padding(.leading, 18).padding(.trailing, 7).frame(height: 48)
-        .background(RoundedRectangle(cornerRadius: 20).fill(Lime.card))
-        .shadow(color: Lime.shadow, radius: 12, y: 6)
+        .background(RoundedRectangle(cornerRadius: 20).fill(Lime.card).shadow(color: Lime.shadow, radius: 12, y: 6))
         .padding(.horizontal, 24).padding(.bottom, 36).padding(.top, 8)
+    }
+
+}
+
+/// Frame 05: shown for a few seconds after Stop.
+struct StoppedToast: View {
+    var onStart: () -> Void
+    var onClose: () -> Void
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundColor(Color(hex: 0x1B2600))
+                .frame(width: 30, height: 30).background(Circle().fill(Lime.lime))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Firefly stopped").font(.system(size: 17, weight: .medium)).foregroundColor(Lime.ink)
+                Text("Nothing from this call was saved.").font(.system(size: 13)).foregroundColor(Lime.text2)
+            }.lineLimit(1).fixedSize()
+            Spacer(minLength: 4)
+            BarButton(title: "Start again", icon: AnyView(EmptyView()), action: onStart)
+            Button(action: onClose) {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .medium)).foregroundColor(Lime.text2)
+                    .frame(width: 34, height: 34).overlay(Circle().stroke(Lime.hair, lineWidth: 1)).contentShape(Circle())
+            }.buttonStyle(.plain)
+        }
+        .padding(.vertical, 16).padding(.leading, 18).padding(.trailing, 14)
+        .background(RoundedRectangle(cornerRadius: 26).fill(Lime.card).shadow(color: Lime.shadow, radius: 22, y: 18))
+        .padding(.horizontal, 40).padding(.top, 14).padding(.bottom, 48)
     }
 }
 
@@ -253,6 +277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var barPanel: KeyPanel?
     private var settingsPanel: KeyPanel?
     private var settingsOutside: Any?
+    private var stoppedPanel: KeyPanel?
+    private var stoppedTimer: DispatchWorkItem?
     private var outsideClick: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -269,14 +295,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.item.button?.toolTip = live ? "Firefly is listening" : "Start Firefly"
             self.closeStart()
             self.closeSettings()
-            live ? self.showBar() : self.hideBar()
+            self.closeStopped()
+            if live { self.showBar() } else { self.hideBar(); self.showStopped() }
         }
     }
 
     private func makePanel<V: View>(_ view: V) -> KeyPanel {
         let host = NSHostingView(rootView: view)
         host.setFrameSize(host.fittingSize)
-        let p = KeyPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless],
+        let p = KeyPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless, .nonactivatingPanel],     // never activates Firefly, so the learner's app keeps focus and gets their first click
                          backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -304,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: start card under the menu bar icon
 
     @objc private func toggle() {
+        closeStopped()
         if startPanel != nil { closeStart(); return }
         let (iconRect, screen) = iconAnchor()
         let width: CGFloat = 380 + 48
@@ -316,7 +344,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let size = panel.frame.size
         panel.setFrameOrigin(NSPoint(x: x, y: iconRect.minY - size.height + 4))
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         startPanel = panel
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in self?.closeStart() }
@@ -356,9 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
         settingsPanel = panel
         UIState.shared.settingsOpen = true
-        placeSettings()
+        layoutSettings(animated: false)
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         if barPanel == nil {       // under the icon: a click elsewhere dismisses it, like the start card
             settingsOutside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 Task { @MainActor in self?.closeSettings() }
@@ -381,8 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let bar = barPanel {
             let b = bar.frame
             let screen = bar.screen ?? NSScreen.main ?? NSScreen.screens[0]
-            let x = b.maxX - size.width
-            let y = b.midY > screen.frame.midY ? b.minY + 40 - size.height : b.maxY - 28
+            let x = b.maxX - size.width + 16
+            let y = b.midY > screen.frame.midY ? b.minY + 40 - size.height : b.maxY - 46
             return NSPoint(x: x, y: y)
         }
         let (icon, screen) = iconAnchor()
@@ -391,7 +417,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSPoint(x: x, y: icon.minY - size.height + 18)
     }
 
-    private func placeSettings() { layoutSettings(animated: false) }
 
     private func layoutSettings(animated: Bool) {
         guard let panel = settingsPanel, let host = panel.contentView else { return }
@@ -408,6 +433,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: "Firefly stopped" toast under the menu bar icon. Disappears on its own, or with Start again / close.
+
+    private func showStopped() {
+        let panel = makePanel(StoppedToast(onStart: { [weak self] in self?.session.start() }, onClose: { [weak self] in self?.closeStopped() }))
+        let screen = iconAnchor().screen
+        let size = panel.frame.size
+        // top right, just under the menu bar; the card's own 40pt side and 14pt top padding are shadow room
+        panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - size.width + 40 - 16, y: screen.visibleFrame.maxY - size.height + 14 - 8))
+        panel.makeKeyAndOrderFront(nil)
+        stoppedPanel = panel
+        let hide = DispatchWorkItem { [weak self] in self?.closeStopped() }
+        stoppedTimer = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: hide)
+    }
+
+    private func closeStopped() {
+        stoppedTimer?.cancel()
+        stoppedTimer = nil
+        stoppedPanel?.orderOut(nil)
+        stoppedPanel = nil
+    }
+
     // MARK: floating bar above the Dock
 
     private func showBar() {
@@ -417,7 +464,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let size = panel.frame.size
         panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.minY))
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         barPanel = panel
     }
 
@@ -434,7 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.25
             panel.animator().setFrame(target, display: true)
-        }, completionHandler: { [weak self] in self?.placeSettings() })
+        }, completionHandler: { [weak self] in self?.layoutSettings(animated: false) })
     }
 
     private func hideBar() {

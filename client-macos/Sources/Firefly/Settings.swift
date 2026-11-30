@@ -59,9 +59,9 @@ struct LimeToggle: View {
     @Binding var on: Bool
     var body: some View {
         Button { on.toggle() } label: {
-            Capsule().fill(on ? Lime.ink : Lime.hair).frame(width: 44, height: 24)
+            Capsule().fill(on ? Lime.lime : Lime.hair).frame(width: 44, height: 24)
                 .overlay(alignment: on ? .trailing : .leading) {
-                    Circle().fill(on ? Lime.lime : Color.white).frame(width: 16, height: 16).padding(4)
+                    Circle().fill(Color.white).frame(width: 16, height: 16).padding(4)
                 }
         }.buttonStyle(.plain).animation(.easeOut(duration: 0.15), value: on)
     }
@@ -98,9 +98,8 @@ struct SettingsView: View {
         } else {
             content
                 .frame(width: 400, alignment: .topLeading)
-                .background(RoundedRectangle(cornerRadius: 26).fill(Lime.card))
-                .shadow(color: Lime.shadow, radius: 12, y: 6)
-                .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 30)
+                .background(RoundedRectangle(cornerRadius: 26).fill(Lime.card).shadow(color: Lime.shadow, radius: 22, y: 18))
+                .padding(.horizontal, 40).padding(.top, 14).padding(.bottom, 48)
         }
     }
 
@@ -109,7 +108,7 @@ struct SettingsView: View {
             if embedded {
                 Button(action: onClose) {
                     Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold)).foregroundColor(Lime.ink)
-                        .frame(width: 34, height: 34).overlay(Circle().stroke(Lime.hair, lineWidth: 1))
+                        .frame(width: 34, height: 34).overlay(Circle().stroke(Lime.hair, lineWidth: 1)).contentShape(Circle())
                 }.buttonStyle(.plain)
             }
             Text("Settings").font(.system(size: embedded ? 24 : 26, weight: .medium)).tracking(-0.8).foregroundColor(Lime.ink)
@@ -117,7 +116,7 @@ struct SettingsView: View {
             if !embedded {
                 Button(action: onClose) {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .medium)).foregroundColor(Lime.text2)
-                        .frame(width: 34, height: 34).overlay(Circle().stroke(Lime.hair, lineWidth: 1))
+                        .frame(width: 34, height: 34).overlay(Circle().stroke(Lime.hair, lineWidth: 1)).contentShape(Circle())
                 }.buttonStyle(.plain)
             }
         }
