@@ -24,6 +24,20 @@ jobs:
           dotnet build $sln.FullName --configuration Release
           dotnet test $sln.FullName --configuration Release --no-build
 
+  client-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and self-test client-macos
+        run: |
+          if [ ! -f client-macos/Package.swift ]; then
+            echo "No client-macos/Package.swift yet, skipping."
+            exit 0
+          fi
+          cd client-macos
+          swift build
+          .build/debug/Firefly --selftest
+
   backend:
     runs-on: ubuntu-latest
     steps:
