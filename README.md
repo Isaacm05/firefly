@@ -81,6 +81,10 @@ cd client-windows; dotnet test tests\Firefly.Client.Tests; cd ..
 
 Not done yet. `backend/template.yaml` is the AWS SAM template for deploying the same code as a Lambda behind API Gateway. The client would then use `FIREFLY_API_URL` to point at it.
 
+## Running the Mac prototype
+
+There is also a native Mac prototype in `client-macos/` for testing the loop without a Windows machine. It uses the same backend. Short version: run the backend with `backend/scripts/run_local.sh` (needs `backend/.env` with your key), then `cd client-macos && ./scripts/bundle.sh && open build/Firefly.app`. Full steps, permissions and troubleshooting are in [client-macos/README.md](client-macos/README.md).
+
 ## Team
 
 - Isaac Mei
