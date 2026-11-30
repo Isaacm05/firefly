@@ -81,6 +81,34 @@ cd client-windows; dotnet test tests\Firefly.Client.Tests; cd ..
 
 Not done yet. `backend/template.yaml` is the AWS SAM template for deploying the same code as a Lambda behind API Gateway. The client would then use `FIREFLY_API_URL` to point at it.
 
+## Running the Mac prototype
+
+A native Mac prototype in `client-macos/` tests the same loop without a Windows machine. It uses the same backend. Run them in two terminals.
+
+**Prerequisites:** macOS 14+, Command Line Tools (`xcode-select --install`), Python 3.11+, a Gemini API key.
+
+**Terminal 1, backend:**
+
+```bash
+cd backend
+cp .env.example .env     # put your key in .env as GEMINI_API_KEY=... (gitignored, never commit it)
+./scripts/run_local.sh   # first run creates .venv and installs the requirements
+```
+
+Wait for `Firefly grounding API on http://127.0.0.1:8000`. There's no speech-to-text yet, so **type what the helper said into this terminal and press Enter** (e.g. `click the Print button`).
+
+**Terminal 2, app:**
+
+```bash
+cd client-macos
+./scripts/bundle.sh      # builds build/Firefly.app
+open build/Firefly.app
+```
+
+Click the ring in the **menu bar**, then **Start Firefly**. The first time, allow **Screen Recording** in System Settings, Privacy & Security, then open the app again. The card says "Live" when it finds the backend (or "Mock mode" with canned answers if not). Type an instruction in the backend terminal and a ring, lantern and firefly point at the target. **You** click it; Firefly never clicks for you. **Stop** in the bar ends the session.
+
+No key? The app still runs in mock mode. Details, checks and troubleshooting: [client-macos/README.md](client-macos/README.md).
+
 ## Team
 
 - Isaac Mei
