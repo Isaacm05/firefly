@@ -1,0 +1,10 @@
+{
+  "firefly-shared-context": {
+    "SessionStart": [
+      { "type": "command", "command": "node .firefly/context.mjs start agy", "timeout": 15 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "node .firefly/context.mjs stop agy", "timeout": 30 }
+    ]
+  }
+}

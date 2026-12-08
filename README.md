@@ -4,6 +4,8 @@ A remote helper speaks an instruction over an existing call (Zoom/FaceTime/phone
 
 See [doc/dev-process.md](doc/dev-process.md) for branching and review conventions.
 
+**Team context hub: [isaacm05.github.io/firefly](https://isaacm05.github.io/firefly/).** One readable doc of our decisions, open questions and recent changes. Edit it on the site, and every teammate's Claude Code, Codex and Antigravity session reads it on open and adds to it on stop. See [context-hub/README.md](context-hub/README.md).
+
 ## Running the prototype
 
 The prototype runs entirely on one Windows machine. The Python **backend** runs as a local server on `http://127.0.0.1:8000` and is the only part that calls Gemini, so the API key never goes into the app. The C# **client** takes a screenshot, sends it to the backend, and draws the highlight. Run them in two terminals. The request/response format is in [doc/api-contract.md](doc/api-contract.md).

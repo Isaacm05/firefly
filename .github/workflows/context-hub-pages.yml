@@ -1,0 +1,34 @@
+name: Context hub site
+
+# Publishes context-hub/site to GitHub Pages. The site is static: it reads and saves
+# SHARED_CONTEXT.md on the shared-context branch through the GitHub API, so only the
+# site's own files trigger a deploy, not edits to the doc.
+on:
+  push:
+    branches: [main]
+    paths: ["context-hub/site/**", ".github/workflows/context-hub-pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: context-hub/site
+      - id: deployment
+        uses: actions/deploy-pages@v4
