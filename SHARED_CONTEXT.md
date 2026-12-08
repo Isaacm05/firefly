@@ -88,6 +88,7 @@ transcription.
 - **Model training:** Python + Hugging Face Transformers, exported to ONNX with Optimum
 - **Bindings:** P/Invoke (C#), JNI (Kotlin), Swift C++ interop
 - **Testing:** behave (feature tests on recorded audio/video clips), GoogleTest (unit tests)
+- **Python binding for behave:** pybind11 or ctypes
 
 ### Windows client
 
@@ -144,6 +145,7 @@ transcription.
 ### Development workflow
 
 - **Version control and CI:** GitHub + GitHub Actions
+- **Linting and secret scanning:** ruff, gitleaks
 
 Not in the repo yet: `core/`, the CMake build, iPhone/Android/AR code, JWT auth, Secrets
 Manager, behave/GoogleTest CI jobs.
