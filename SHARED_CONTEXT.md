@@ -43,22 +43,21 @@ highlights it on the learner's screen, camera view or AR glasses.
 
 ```mermaid
 flowchart TD
-  subgraph device["Learner's device (Windows WPF · macOS Swift · iPhone Swift)"]
-    A["1 Speak: helper talks over the call"] --> B["2 Hear: mic + loopback, WebRTC cleanup, Silero VAD, whisper.cpp"]
-    B --> C["MiniLM: instruction or small talk?"]
-    C --> D["Screenshot (RAM only)"]
+  subgraph dev["Learner's device"]
+    direction LR
+    A["1 Speak<br/>helper on the call"] --> B["2 Hear<br/>WebRTC · VAD · whisper.cpp"] --> C["MiniLM<br/>instruction?"] --> D["Screenshot<br/>RAM only"]
   end
-  D -- "instruction + image over HTTPS, short-lived JWT" --> G
   subgraph aws["AWS"]
-    G["API Gateway (checks JWT)"] --> L["Lambda (Python), key in Secrets Manager"]
-    L --> M["Gemini: bounding box + confidence"]
-    L -.-> T["Amazon Transcribe (fallback)"]
+    direction LR
+    G["API Gateway<br/>checks JWT"] --> L["Lambda<br/>Secrets Manager"] --> M["Gemini<br/>box + confidence"]
+    L -.-> T["Transcribe<br/>fallback"]
   end
-  M -- "normalized box" --> E
-  subgraph device2["Learner's device"]
-    E["3 Find: ignore anything under 70% confident"] --> F["4 Show: overlay highlights the target, OpenCV tracking keeps it there"]
-    F --> H["5 Confirm: learner clicks it themselves, observe-only hook sees it, next step"]
+  subgraph dev2["Learner's device"]
+    direction LR
+    E["3 Find<br/>skip under 70%"] --> F["4 Show<br/>highlight + OpenCV tracking"] --> H["5 Confirm<br/>learner clicks, hook sees it"]
   end
+  dev -- "instruction + image, HTTPS + JWT" --> aws
+  aws -- "normalized box" --> dev2
 ```
 
 The Lambda is pre-warmed when speech detection starts, so its cold start hides behind
