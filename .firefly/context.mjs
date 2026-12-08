@@ -18,6 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const [, , mode, agent = "claude"] = process.argv;
@@ -115,16 +116,46 @@ function ghHeaders(withToken) {
   return h;
 }
 
+/** The sha GitHub's contents API reports for a file: git's blob hash. */
+export function blobSha(text) {
+  const bytes = Buffer.from(text, "utf8");
+  return crypto.createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+/**
+ * Read the doc. Anonymous API reads share GitHub's 60/hour per IP with every tab and session on
+ * the network, so read with this machine's GitHub login first (5,000/hour), then anonymously,
+ * then from raw.githubusercontent.com (no hourly limit, but cached for a few minutes).
+ */
 async function fetchRemote(cfg) {
   const url = `${contentsUrl(cfg)}?ref=${encodeURIComponent(cfg.branch)}`;
-  // Public repo: try without a token first so a stale token can't block reading.
-  let res = await fetch(url, { headers: ghHeaders(false), signal: AbortSignal.timeout(8000) });
-  if (res.status === 403 || res.status === 429) {
-    res = await fetch(url, { headers: ghHeaders(true), signal: AbortSignal.timeout(8000) });
+  for (const withToken of githubToken() ? [true, false] : [false]) {
+    const res = await fetch(url, { headers: ghHeaders(withToken), signal: AbortSignal.timeout(8000) }).catch(() => null);
+    if (res?.ok) {
+      const data = await res.json();
+      return { content: Buffer.from(data.content, "base64").toString("utf8"), sha: data.sha };
+    }
   }
+  const raw = (cfg.rawBase || "https://raw.githubusercontent.com").replace(/\/$/, "");
+  const res = await fetch(`${raw}/${cfg.repo}/${cfg.branch}/${cfg.docPath}`, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`GitHub read failed: ${res.status}`);
-  const data = await res.json();
-  return { content: Buffer.from(data.content, "base64").toString("utf8"), sha: data.sha };
+  const content = await res.text();
+  return { content, sha: blobSha(content) };
+}
+
+/**
+ * GitHub serves reads cached for up to a few minutes, so right after this machine pushes, a read
+ * can still return the version from before the push. Treat that as our own push, not as a
+ * teammate reverting it (which would otherwise produce bogus conflict markers).
+ */
+const STALE_AFTER_PUSH_MS = 10 * 60 * 1000;
+function unstale(p, remote) {
+  const meta = readJson(p.meta, {});
+  const base = readText(p.base);
+  if (meta.prevSha && remote.sha === meta.prevSha && Date.now() - (meta.pushedAt || 0) < STALE_AFTER_PUSH_MS && base !== null) {
+    return { content: base, sha: meta.sha };
+  }
+  return remote;
 }
 
 async function pushRemote(cfg, { content, sha, author }) {
@@ -174,10 +205,11 @@ function paths(root) {
   };
 }
 
-function saveBase(p, content, sha) {
+function saveBase(p, content, sha, pushed) {
+  const { prevSha, pushedAt } = pushed || readJson(p.meta, {});
   fs.mkdirSync(path.dirname(p.base), { recursive: true });
   fs.writeFileSync(p.base, content);
-  fs.writeFileSync(p.meta, JSON.stringify({ sha, pulledAt: new Date().toISOString() }));
+  fs.writeFileSync(p.meta, JSON.stringify({ sha, pulledAt: new Date().toISOString(), prevSha, pushedAt }));
 }
 
 /** Once per `everyMs` per session and kind. Returns true if this call may act. */
@@ -220,7 +252,7 @@ async function start(input) {
   const p = paths(root);
   let doc = readText(p.local);
   try {
-    const remote = await fetchRemote(cfg);
+    const remote = unstale(p, await fetchRemote(cfg));
     const base = readText(p.base);
     if (doc !== null && base !== null && doc !== base) {
       // Unsynced edits from an earlier session: keep them, fold in teammates' changes.
@@ -280,7 +312,7 @@ async function stop(input) {
 
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const remote = await fetchRemote(cfg);
+      const remote = unstale(p, await fetchRemote(cfg));
       let next = local;
       if (remote.sha !== meta.sha) {
         const merged = merge3(local, base, remote.content);
@@ -298,7 +330,7 @@ async function stop(input) {
       const out = await pushRemote(cfg, { content: next, sha: remote.sha, author: authorName(root) });
       if (out.conflict) continue;
       fs.writeFileSync(p.local, next);
-      saveBase(p, next, out.sha);
+      saveBase(p, next, out.sha, { prevSha: remote.sha, pushedAt: Date.now() });
       return emitAllowStop();
     }
   } catch (err) {

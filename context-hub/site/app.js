@@ -201,13 +201,35 @@ function ghHeaders(token = creds().token) {
 const fileUrl = () => `${GH}/repos/${CFG.repo}/contents/${encodeURI(CFG.path)}`;
 
 /** Read the doc. Uses the ETag so unchanged polls cost nothing against GitHub's rate limit. */
+/** The sha GitHub's API reports for a file (git's blob hash), so raw reads can still detect stale saves. */
+async function blobSha(text) {
+  const bytes = new TextEncoder().encode(text);
+  const head = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const all = new Uint8Array(head.length + bytes.length);
+  all.set(head);
+  all.set(bytes, head.length);
+  const hash = await crypto.subtle.digest("SHA-1", all);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Read the doc. Signed out, read from raw.githubusercontent.com: GitHub's API allows only 60
+ * anonymous reads an hour per network, shared with every tab and agent session there. Raw has no
+ * such limit but is cached for a few minutes. Signed in, use the API (5,000 an hour, fresher).
+ */
 async function readDoc() {
+  if (!creds().token) {
+    const res = await fetch(`https://raw.githubusercontent.com/${CFG.repo}/${CFG.branch}/${encodeURI(CFG.path)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Couldn't load the doc (GitHub ${res.status})`);
+    const content = await res.text();
+    return { content, sha: await blobSha(content) };
+  }
   const headers = ghHeaders();
   if (state.etag) headers["if-none-match"] = state.etag;
   const res = await fetch(`${fileUrl()}?ref=${encodeURIComponent(CFG.branch)}`, { headers, cache: "no-store" });
   if (res.status === 304) return null;
   if (res.status === 401) { localStorage.removeItem("ff-gh-token"); throw new Error("Your GitHub token expired. Click Edit to add a new one."); }
-  if (res.status === 403 || res.status === 429) throw new Error("GitHub rate limit hit. Add your token (Edit) or wait a few minutes.");
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub rate limit hit. Wait a few minutes.");
   if (!res.ok) throw new Error(`Couldn't load the doc (GitHub ${res.status})`);
   state.etag = res.headers.get("etag");
   const data = await res.json();
@@ -330,6 +352,9 @@ $("loginForm").addEventListener("submit", async (e) => {
   localStorage.setItem("ff-gh-login", user.login);
   $("login").close();
   setStatus(`Signed in as ${user.login}`);
+  // Raw reads can be a few minutes old: refresh through the API before editing.
+  state.etag = null;
+  await load({ quiet: true });
   if (state.pendingEdit !== undefined) { startEdit(state.pendingEdit); state.pendingEdit = undefined; }
 });
 window.addEventListener("beforeunload", (e) => {
