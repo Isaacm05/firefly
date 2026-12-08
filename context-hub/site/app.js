@@ -30,8 +30,55 @@ function sections(text) {
 // Same syntax GitHub uses for alerts, so the raw file still reads well on GitHub.
 const CALLOUTS = { NOTE: "Note", TIP: "Tip", DECISION: "Decision", QUESTION: "Open question", WARNING: "Warning", IMPORTANT: "Important", CAUTION: "Caution" };
 
+// ```mermaid blocks render as diagrams. Mermaid is ~3.5 MB, so it loads only when a diagram is
+// on the page; the source stays plain text in the doc, so agents and GitHub can still read it.
+const MERMAID = {
+  src: "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js",
+  integrity: "sha256-WB7X10vZBI0OOpE2OSfXLvIpQtdyJUayf3zCnjU5Drg=",
+};
+let mermaidReady;
+function loadMermaid() {
+  mermaidReady ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    Object.assign(s, { src: MERMAID.src, integrity: MERMAID.integrity, crossOrigin: "anonymous" });
+    s.onload = () => {
+      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      window.mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        fontSize: 15,
+        theme: dark ? "dark" : "base",
+        themeVariables: dark
+          ? { primaryColor: "#202020", primaryBorderColor: "#C8F03C", lineColor: "#C8F03C", clusterBkg: "#171717", clusterBorder: "rgba(255,255,255,0.18)" }
+          : { primaryColor: "#FFFFFF", primaryBorderColor: "#3AA83A", lineColor: "#3AA83A", clusterBkg: "#F3F3F0", clusterBorder: "rgba(0,0,0,0.15)" },
+      });
+      resolve(window.mermaid);
+    };
+    s.onerror = () => reject(new Error("Couldn't load the diagram library"));
+    document.head.appendChild(s);
+  });
+  return mermaidReady;
+}
+
+function renderDiagrams(target) {
+  const blocks = [...target.querySelectorAll("pre > code.language-mermaid")];
+  if (!blocks.length) return;
+  const nodes = blocks.map((code) => {
+    const div = document.createElement("div");
+    div.className = "mermaid";
+    div.textContent = code.textContent;
+    div.title = "Click to zoom";
+    div.onclick = () => div.classList.toggle("zoom");
+    code.parentElement.replaceWith(div);
+    return div;
+  });
+  // On failure the source text stays visible, so nothing is lost.
+  loadMermaid().then((m) => m.run({ nodes })).catch(() => {});
+}
+
 function render(md, target, { editable = false } = {}) {
   target.innerHTML = DOMPurify.sanitize(marked.parse(md || ""));
+  renderDiagrams(target);
 
   target.querySelectorAll("blockquote").forEach((bq) => {
     const first = bq.querySelector("p");
