@@ -42,22 +42,10 @@ highlights it on the learner's screen, camera view or AR glasses.
 ### How it connects
 
 ```mermaid
-flowchart TD
-  subgraph dev["Learner's device"]
-    direction LR
-    A["1 Speak<br/>helper on the call"] --> B["2 Hear<br/>WebRTC · VAD · whisper.cpp"] --> C["MiniLM<br/>instruction?"] --> D["Screenshot<br/>RAM only"]
-  end
-  subgraph aws["AWS"]
-    direction LR
-    G["API Gateway<br/>checks JWT"] --> L["Lambda<br/>Secrets Manager"] --> M["Gemini<br/>box + confidence"]
-    L -.-> T["Transcribe<br/>fallback"]
-  end
-  subgraph dev2["Learner's device"]
-    direction LR
-    E["3 Find<br/>skip under 70%"] --> F["4 Show<br/>highlight + OpenCV tracking"] --> H["5 Confirm<br/>learner clicks, hook sees it"]
-  end
-  dev -- "instruction + image, HTTPS + JWT" --> aws
-  aws -- "normalized box" --> dev2
+flowchart LR
+  A["1 Speak"] --> B["2 Hear (on device)"] --> C["Screenshot (RAM only)"] --> D["AWS: API Gateway, Lambda, Gemini"]
+  D --> E["3 Find (70% cutoff)"] --> F["4 Show (overlay + tracking)"] --> G["5 Confirm (learner clicks)"]
+  D -.-> T["Transcribe (fallback)"]
 ```
 
 The Lambda is pre-warmed when speech detection starts, so its cold start hides behind
