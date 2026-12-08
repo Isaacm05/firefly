@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Firefly · Shared Context</title>
   <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
   <script src="vendor/marked.min.js"></script>
   <script src="vendor/purify.min.js"></script>
 </head>
@@ -28,6 +29,7 @@
       <div class="sidebar-title"><span class="dot"></span>Firefly</div>
       <ul id="nav"></ul>
       <a id="history" class="sidebar-foot" target="_blank" rel="noopener">View edit history ↗</a>
+      <a id="github-edit" class="sidebar-foot sub" target="_blank" rel="noopener">Edit on GitHub instead ↗</a>
     </nav>
     <article id="view" class="doc"></article>
     <aside class="toc" aria-label="On this page">
@@ -41,12 +43,20 @@
   </main>
 
   <dialog id="login">
-    <form method="dialog" id="loginForm">
-      <h2><span class="dot"></span>Join the Firefly context</h2>
-      <label>Your name <input id="name" required maxlength="60" placeholder="Isaac"></label>
-      <label>Team key <input id="key" type="password" required></label>
-      <p class="muted small">Anyone can read. Editing needs the team key from a teammate. It's saved in this browser only.</p>
-      <button class="btn primary">Continue</button>
+    <form id="loginForm">
+      <h2><span class="dot"></span>Sign in to edit</h2>
+      <p class="small">Anyone can read. To save, paste a GitHub token so your edit is committed as you.</p>
+      <ol class="small">
+        <li>Open <a href="https://github.com/settings/tokens/new?scopes=public_repo&amp;description=Firefly%20context%20site" target="_blank" rel="noopener">new GitHub token</a> (the <strong>public_repo</strong> box is already ticked).</li>
+        <li>Pick an expiration, click <strong>Generate token</strong> and copy it.</li>
+      </ol>
+      <label>GitHub token <input id="token" type="password" required autocomplete="off" placeholder="ghp_…"></label>
+      <p id="login-error" class="error small"></p>
+      <p class="muted small">Saved in this browser only. It never leaves your machine except to talk to GitHub.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" onclick="this.closest('dialog').close()">Cancel</button>
+        <button class="btn primary">Sign in</button>
+      </div>
     </form>
   </dialog>
 

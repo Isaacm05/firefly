@@ -8,8 +8,9 @@
  * The live doc is SHARED_CONTEXT.md on the `shared-context` branch (not main, so main's PR
  * rules stay intact). Agents read and edit a local copy at .firefly/shared-context.md. On stop,
  * local edits are 3-way merged with whatever teammates saved meanwhile (git merge-file) and
- * pushed through the context hub. Pushing needs the team key in FIREFLY_CONTEXT_KEY or in
- * ~/.firefly/key. Without it, edits stay local and the agent is told once.
+ * committed through the GitHub API as you. The token comes from the GitHub login already on
+ * this machine: FIREFLY_GITHUB_TOKEN, GH_TOKEN, `gh auth token`, or git's credential helper.
+ * Without one, edits stay local and the agent is told once.
  *
  * The hook never fails a session: on any network or git error it lets the agent carry on.
  */
@@ -65,8 +66,32 @@ function readText(file) {
   }
 }
 
-function teamKey() {
-  return process.env.FIREFLY_CONTEXT_KEY || (readText(path.join(os.homedir(), ".firefly", "key")) || "").trim();
+let cachedToken;
+/** A GitHub token from whatever login this machine already has. */
+export function githubToken() {
+  if (cachedToken !== undefined) return cachedToken;
+  const quiet = { stdio: ["pipe", "pipe", "ignore"], timeout: 5000 };
+  cachedToken = process.env.FIREFLY_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "";
+  if (!cachedToken) {
+    try {
+      cachedToken = execFileSync("gh", ["auth", "token"], quiet).toString().trim();
+    } catch {
+      /* gh not installed or not logged in */
+    }
+  }
+  if (!cachedToken) {
+    try {
+      const out = execFileSync("git", ["credential", "fill"], {
+        ...quiet,
+        input: "protocol=https\nhost=github.com\n\n",
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      }).toString();
+      cachedToken = (out.match(/^password=(.*)$/m) || [])[1] || "";
+    } catch {
+      /* no stored git credentials */
+    }
+  }
+  return cachedToken;
 }
 
 function authorName(root) {
@@ -78,32 +103,46 @@ function authorName(root) {
   }
 }
 
+function contentsUrl(cfg) {
+  const api = (cfg.apiBase || "https://api.github.com").replace(/\/$/, "");
+  return `${api}/repos/${cfg.repo}/contents/${cfg.docPath}`;
+}
+
+function ghHeaders(withToken) {
+  const h = { accept: "application/vnd.github+json", "user-agent": "firefly-context", "x-github-api-version": "2022-11-28" };
+  const token = withToken && githubToken();
+  if (token) h.authorization = `Bearer ${token}`;
+  return h;
+}
+
 async function fetchRemote(cfg) {
-  if (cfg.hubUrl) {
-    const res = await fetch(`${cfg.hubUrl.replace(/\/$/, "")}/api/doc`, { signal: AbortSignal.timeout(8000) });
-    if (res.ok) return res.json();
+  const url = `${contentsUrl(cfg)}?ref=${encodeURIComponent(cfg.branch)}`;
+  // Public repo: try without a token first so a stale token can't block reading.
+  let res = await fetch(url, { headers: ghHeaders(false), signal: AbortSignal.timeout(8000) });
+  if (res.status === 403 || res.status === 429) {
+    res = await fetch(url, { headers: ghHeaders(true), signal: AbortSignal.timeout(8000) });
   }
-  // Fallback: read straight from GitHub (public repo, no token needed).
-  const url = `https://api.github.com/repos/${cfg.repo}/contents/${cfg.docPath}?ref=${cfg.branch}`;
-  const res = await fetch(url, {
-    headers: { accept: "application/vnd.github+json", "user-agent": "firefly-context" },
-    signal: AbortSignal.timeout(8000),
-  });
   if (!res.ok) throw new Error(`GitHub read failed: ${res.status}`);
   const data = await res.json();
   return { content: Buffer.from(data.content, "base64").toString("utf8"), sha: data.sha };
 }
 
 async function pushRemote(cfg, { content, sha, author }) {
-  const res = await fetch(`${cfg.hubUrl.replace(/\/$/, "")}/api/doc`, {
+  const res = await fetch(contentsUrl(cfg), {
     method: "PUT",
-    headers: { "content-type": "application/json", "x-team-key": teamKey() },
-    body: JSON.stringify({ content, sha, author, message: "Update from agent session" }),
+    headers: { ...ghHeaders(true), "content-type": "application/json" },
+    body: JSON.stringify({
+      message: `Update shared context from ${author}'s agent session`,
+      content: Buffer.from(content, "utf8").toString("base64"),
+      sha,
+      branch: cfg.branch,
+    }),
     signal: AbortSignal.timeout(10000),
   });
-  if (res.status === 409) return { conflict: true };
-  if (!res.ok) throw new Error(`Hub write failed: ${res.status}`);
-  return res.json();
+  if (res.status === 409 || res.status === 422) return { conflict: true };
+  if (!res.ok) throw new Error(`GitHub write failed: ${res.status}`);
+  const data = await res.json();
+  return { sha: data.content.sha };
 }
 
 /** 3-way merge with git. Returns { text, conflicts }. */
@@ -199,7 +238,7 @@ async function start(input) {
   emitContext(
     `# Firefly shared team context\n` +
       `Live copy at .firefly/shared-context.md` +
-      (cfg.hubUrl ? `, readable at ${cfg.hubUrl}` : "") +
+      (cfg.siteUrl ? `, readable at ${cfg.siteUrl}` : "") +
       `. Edit that file to share decisions with the team.\n\n${doc}`,
   );
 }
@@ -228,12 +267,12 @@ async function stop(input) {
     );
   }
 
-  if (!cfg.hubUrl || !teamKey()) {
+  if (!githubToken()) {
     if (!continued && throttle(p, sessionId, "nokey", 24 * 60 * 60 * 1000)) {
       return emitBlockStop(
-        "Shared context edits are saved locally but not synced: set FIREFLY_CONTEXT_KEY (or put the " +
-          "team key in ~/.firefly/key) and make sure hubUrl is set in .firefly/config.json. Tell the user " +
-          "this in one line, then finish.",
+        "Shared context edits are saved locally but not synced: this machine has no GitHub login the " +
+          "hook can use. Tell the user in one line to run `gh auth login` (or set FIREFLY_GITHUB_TOKEN), " +
+          "then finish.",
       );
     }
     return emitAllowStop();

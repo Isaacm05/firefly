@@ -1,8 +1,12 @@
 const $ = (id) => document.getElementById(id);
 // editing: null, or { start, end, original, label } — the line range of the doc being edited.
-const state = { content: "", sha: null, editing: null, pendingEdit: null };
+const state = { content: "", sha: null, etag: null, editing: null, pendingEdit: undefined };
 
-const creds = () => ({ name: localStorage.getItem("ff-name"), key: localStorage.getItem("ff-key") });
+// Each editor saves with their own GitHub token (kept in this browser only), so every
+// edit is a commit by that person. Reading needs no token: the repo is public.
+const CFG = window.FIREFLY_CONTEXT;
+const GH = "https://api.github.com";
+const creds = () => ({ token: localStorage.getItem("ff-gh-token"), login: localStorage.getItem("ff-gh-login") });
 const slug = (t) => t.toLowerCase().replace(/[`*_]/g, "").trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "section";
 const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -133,16 +137,47 @@ function setStatus(text, error = false) {
   $("status").classList.toggle("error", error);
 }
 
-async function api(method, body) {
-  const res = await fetch("/api/doc", {
-    method,
-    headers: { "content-type": "application/json", "x-team-key": creds().key || "" },
-    body: body ? JSON.stringify(body) : undefined,
+function toBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const fromBase64 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+
+function ghHeaders(token = creds().token) {
+  const h = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
+  if (token) h.authorization = `Bearer ${token}`;
+  return h;
+}
+
+const fileUrl = () => `${GH}/repos/${CFG.repo}/contents/${encodeURI(CFG.path)}`;
+
+/** Read the doc. Uses the ETag so unchanged polls cost nothing against GitHub's rate limit. */
+async function readDoc() {
+  const headers = ghHeaders();
+  if (state.etag) headers["if-none-match"] = state.etag;
+  const res = await fetch(`${fileUrl()}?ref=${encodeURIComponent(CFG.branch)}`, { headers, cache: "no-store" });
+  if (res.status === 304) return null;
+  if (res.status === 401) { localStorage.removeItem("ff-gh-token"); throw new Error("Your GitHub token expired. Click Edit to add a new one."); }
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub rate limit hit. Add your token (Edit) or wait a few minutes.");
+  if (!res.ok) throw new Error(`Couldn't load the doc (GitHub ${res.status})`);
+  state.etag = res.headers.get("etag");
+  const data = await res.json();
+  return { content: fromBase64(data.content), sha: data.sha };
+}
+
+async function writeDoc(content, sha, message) {
+  const res = await fetch(fileUrl(), {
+    method: "PUT",
+    headers: { ...ghHeaders(), "content-type": "application/json" },
+    body: JSON.stringify({ message, content: toBase64(content), sha, branch: CFG.branch }),
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) localStorage.removeItem("ff-key");
-  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
-  return data;
+  if (res.status === 409 || (res.status === 422 && /sha/i.test(data.message || ""))) throw Object.assign(new Error("conflict"), { status: 409 });
+  if (res.status === 401 || res.status === 403 || res.status === 404) throw Object.assign(new Error("no access"), { status: 401 });
+  if (!res.ok) throw new Error(data.message || `GitHub ${res.status}`);
+  return { sha: data.content.sha };
 }
 
 function showDoc(content, sha) {
@@ -155,9 +190,8 @@ function showDoc(content, sha) {
 
 async function load({ quiet = false } = {}) {
   try {
-    const data = await api("GET");
-    if (data.historyUrl) $("history").href = data.historyUrl;
-    if (data.sha !== state.sha) showDoc(data.content, data.sha);
+    const data = await readDoc();
+    if (data && data.sha !== state.sha) showDoc(data.content, data.sha);
     setStatus(`Up to date · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
   } catch (err) {
     if (!quiet) setStatus(err.message, true);
@@ -167,8 +201,7 @@ async function load({ quiet = false } = {}) {
 // ---- Editing: the whole doc, or one "## " section spliced back in ----
 
 function requestEdit(sectionIdx) {
-  const { name, key } = creds();
-  if (!name || !key) {
+  if (!creds().token) {
     state.pendingEdit = sectionIdx;
     return $("login").showModal();
   }
@@ -217,12 +250,17 @@ async function save() {
   $("save").disabled = true;
   setStatus("Saving…");
   try {
-    const out = await api("PUT", { content, sha: state.sha, author: creds().name, message: "Edit from website" });
+    const section = state.editing.label.replace(/^Editing:? ?/, "") || "the doc";
+    const out = await writeDoc(content, state.sha, `Edit ${section} from the context site`);
+    state.etag = null;
     stopEdit();
     showDoc(content, out.sha);
     setStatus("Saved");
   } catch (err) {
-    if (err.status === 401) setStatus("Wrong team key. Click Edit to enter it again.", true);
+    if (err.status === 401) {
+      localStorage.removeItem("ff-gh-token");
+      setStatus("GitHub refused the save. Check your token has Contents: write on the repo, then click Edit again.", true);
+    }
     else if (err.status === 409) setStatus("A teammate or an agent saved first. Copy your edits, then Cancel to reload.", true);
     else setStatus(err.message, true);
   } finally {
@@ -231,12 +269,20 @@ async function save() {
 }
 
 $("edit").onclick = () => requestEdit(null);
-$("cancel").onclick = () => { stopEdit(); state.sha = null; load(); };
+$("cancel").onclick = () => { stopEdit(); state.sha = null; state.etag = null; load(); };
 $("save").onclick = save;
 $("source").addEventListener("input", () => render($("source").value, $("preview")));
-$("loginForm").addEventListener("submit", () => {
-  localStorage.setItem("ff-name", $("name").value.trim());
-  localStorage.setItem("ff-key", $("key").value);
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const token = $("token").value.trim();
+  $("login-error").textContent = "";
+  const res = await fetch(`${GH}/user`, { headers: ghHeaders(token) }).catch(() => null);
+  if (!res || !res.ok) { $("login-error").textContent = "GitHub didn't accept that token."; return; }
+  const user = await res.json();
+  localStorage.setItem("ff-gh-token", token);
+  localStorage.setItem("ff-gh-login", user.login);
+  $("login").close();
+  setStatus(`Signed in as ${user.login}`);
   if (state.pendingEdit !== undefined) { startEdit(state.pendingEdit); state.pendingEdit = undefined; }
 });
 window.addEventListener("beforeunload", (e) => {
@@ -338,6 +384,8 @@ document.addEventListener("keydown", (e) => {
   if (state.editing && (e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); }
 });
 
+$("history").href = `https://github.com/${CFG.repo}/commits/${CFG.branch}/${CFG.path}`;
+$("github-edit").href = `https://github.com/${CFG.repo}/edit/${CFG.branch}/${CFG.path}`;
 load();
-// Pick up edits from teammates and their AI agents every 20 seconds while reading.
-setInterval(() => { if (!state.editing) load({ quiet: true }); }, 20000);
+// Pick up edits from teammates and their AI agents every 30 seconds while reading.
+setInterval(() => { if (!state.editing) load({ quiet: true }); }, 30000);

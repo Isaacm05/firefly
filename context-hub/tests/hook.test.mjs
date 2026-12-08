@@ -1,4 +1,4 @@
-// End-to-end test of .firefly/context.mjs against a fake context hub.
+// End-to-end test of .firefly/context.mjs against a fake GitHub contents API.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -14,36 +14,43 @@ const script = path.resolve(here, "../../.firefly/context.mjs");
 const { merge3 } = await import(script);
 
 function fakeHub(initial) {
-  const doc = { content: initial, sha: sha(initial) };
+  const doc = { content: initial, sha: sha(initial), puts: [] };
   function sha(t) { return crypto.createHash("sha1").update(t).digest("hex"); }
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      if (req.method === "GET") return res.end(JSON.stringify(doc));
-      if (req.headers["x-team-key"] !== "k") { res.statusCode = 401; return res.end("{}"); }
+      if (!req.url.startsWith("/repos/x/y/contents/D.md")) { res.statusCode = 404; return res.end("{}"); }
+      if (req.method === "GET") {
+        assert.match(req.url, /ref=b/);
+        return res.end(JSON.stringify({ content: Buffer.from(doc.content).toString("base64"), sha: doc.sha }));
+      }
+      if (req.headers.authorization !== "Bearer k") { res.statusCode = 401; return res.end("{}"); }
       const b = JSON.parse(body);
       if (b.sha !== doc.sha) { res.statusCode = 409; return res.end("{}"); }
-      doc.content = b.content; doc.sha = sha(b.content);
-      res.end(JSON.stringify({ sha: doc.sha }));
+      assert.equal(b.branch, "b");
+      doc.puts.push(b);
+      doc.content = Buffer.from(b.content, "base64").toString("utf8");
+      doc.sha = sha(doc.content);
+      res.end(JSON.stringify({ content: { sha: doc.sha } }));
     });
   });
   return new Promise((r) => server.listen(0, () => r({ server, doc, sha, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
-function repo(hubUrl) {
+function repo(apiBase) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ff-repo-"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
   fs.mkdirSync(path.join(dir, ".firefly"));
-  fs.writeFileSync(path.join(dir, ".firefly/config.json"), JSON.stringify({ hubUrl, repo: "x/y", branch: "b", docPath: "D.md" }));
+  fs.writeFileSync(path.join(dir, ".firefly/config.json"), JSON.stringify({ apiBase, repo: "x/y", branch: "b", docPath: "D.md" }));
   return dir;
 }
 
 // Async on purpose: the fake hub runs in this process and must keep serving.
 function run(dir, mode, agent, input, env = {}) {
   return new Promise((resolve) => {
-    const child = spawn("node", [script, mode, agent], {
-      env: { ...process.env, FIREFLY_CONTEXT_KEY: "k", FIREFLY_NAME: "Tester", HOME: dir, ...env },
+    const child = spawn(process.execPath, [script, mode, agent], {
+      env: { ...process.env, GH_TOKEN: "", GITHUB_TOKEN: "", FIREFLY_GITHUB_TOKEN: "k", FIREFLY_NAME: "Tester", HOME: dir, GIT_TERMINAL_PROMPT: "0", PATH: "/usr/bin:/bin", ...env },
     });
     let out = "";
     child.stdout.on("data", (c) => (out += c));
@@ -75,6 +82,7 @@ test("stop nudges once, then pushes edits", async () => {
   fs.writeFileSync(path.join(dir, ".firefly/shared-context.md"), DOC.replace("- A\n", "- A\n- B\n"));
   assert.equal(await run(dir, "stop", "claude", { stop_hook_active: true }), "");
   assert.match(hub.doc.content, /- B\n/);
+  assert.match(hub.doc.puts[0].message, /Tester/);
   hub.server.close();
 });
 
@@ -106,12 +114,12 @@ test("conflicting edits ask the agent to resolve markers", async () => {
   hub.server.close();
 });
 
-test("without a team key, edits stay local and the agent is told once", async () => {
+test("without a GitHub login, edits stay local and the agent is told once", async () => {
   const hub = await fakeHub(DOC);
   const dir = repo(hub.url);
   await run(dir, "start", "claude", {});
   fs.writeFileSync(path.join(dir, ".firefly/shared-context.md"), DOC + "- local\n");
-  const out = JSON.parse(await run(dir, "stop", "claude", {}, { FIREFLY_CONTEXT_KEY: "" }));
+  const out = JSON.parse(await run(dir, "stop", "claude", {}, { FIREFLY_GITHUB_TOKEN: "" }));
   assert.match(out.reason, /not synced/);
   assert.equal(hub.doc.content, DOC);
   hub.server.close();
