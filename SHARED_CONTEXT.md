@@ -28,30 +28,129 @@ highlights it on the learner's screen, camera view or AR glasses.
 | Privacy (NFR-03) | Audio, screenshots and camera frames stay in RAM and are freed within 2 s. Nothing raw touches disk. |
 | AR glasses | HoloKit X ($129, Unity/C# on ARFoundation). Meta Ray-Ban Display is a fallback only. |
 | Cloud | Stay on AWS (not Cloudflare). Gemini's ~1 s call dominates latency, not the edge hop. |
-| Clients (2026-12-08) | Native shells over one shared C++ core: WPF on Windows, Swift on macOS and iPhone, Kotlin on Android, Unity + HoloKit for AR. Replaces the React Native / Flutter plan. |
+| Clients (2026-12-08) | Native shells over one shared C++ core: WPF on Windows, Swift on macOS and iPhone, Kotlin on Android (under evaluation), Unity + HoloKit for AR (stretch). Replaces the React Native / Flutter plan. |
 | Camera tracking | OpenCV ORB (detect/match) + CSRT (track) in the C++ core. No per-frame cloud call. |
 | Speech-to-text | whisper.cpp on device; Amazon Transcribe only as a fallback when the device can't keep up. |
 
 ## Tech stack
 
 > [!DECISION]
-> Settled 2026-12-08. This replaces older per-client and framework choices.
+> As of 2026-12-08. Stay on AWS (not Cloudflare). Native Swift/Kotlin apps, not React Native.
+> One shared C++ core so every platform gets identical accuracy. Apple Vision was considered
+> for iPhone tracking, but OpenCV stays for consistency.
 
-| Layer | What we use |
-|---|---|
-| Shared C++ core (CMake + Ninja) | WebRTC APM (echo cancel, noise suppression, gain) → Silero VAD → whisper.cpp streaming STT. MiniLM on ONNX Runtime classifies instructions and finds boundaries. OpenCV ORB + CSRT for camera/AR tracking. Linked into every client. |
-| Windows | C# WPF. WASAPI audio capture, GDI screenshots, transparent click-through overlay. |
-| macOS / iPhone | Swift (AppKit + SwiftUI, ScreenCaptureKit on Mac). |
-| Android | Kotlin. |
-| AR glasses | Unity + HoloKit X (ARFoundation), core as a native plugin. |
-| Backend | Python on AWS Lambda + API Gateway, short-lived JWTs (planned). Gemini returns bounding boxes. Amazon Transcribe as STT fallback. |
-| Tests / CI | behave (BDD acceptance) + GoogleTest (C++ core), GitHub Actions. pytest, xUnit and the Mac `--selftest` until replaced. |
+### How it connects
 
-Not in the repo yet: `core/`, the CMake build, Android/iOS code, JWT auth, behave/GoogleTest CI jobs.
+```
+  HELPER speaks over Zoom / FaceTime / phone
+        │ call audio
+        ▼
+┌─ LEARNER'S DEVICE ──────────────────────────────────────────────────────────┐
+│                                                                             │
+│  Native client: Windows (C# WPF) · macOS / iPhone (Swift) ·                 │
+│                 Android (Kotlin) · AR (Unity + HoloKit)                     │
+│    mic + loopback capture ──┐                    ┌── screenshot / camera    │
+│                             ▼                    │   frame                  │
+│  ┌─ Shared C++ core (P/Invoke · JNI · Swift interop · Unity plugin) ─────┐  │
+│  │  WebRTC APM ─► Silero VAD ─► whisper.cpp ─► MiniLM: instruction?      │  │
+│  │  (echo/noise)  (speech on/off) (text)        (yes → done talking)     │  │
+│  │                                   │                                   │  │
+│  │  OpenCV CSRT track + ORB recover ◄┼── box (camera / AR mode)          │  │
+│  └───────────────────────────────────┼───────────────────────────────────┘  │
+│                                      │ instruction + image (RAM only)       │
+└──────────────────────────────────────┼──────────────────────────────────────┘
+          ▲                            ▼  HTTPS + short-lived JWT
+          │               ┌─ AWS ──────────────────────────────────────┐
+          │               │ API Gateway (checks JWT) ─► Lambda (Python)│
+          │               │   key in Secrets Manager                   │
+          │               │   ├─► Gemini: bounding box + confidence    │
+          │               │   └─► Amazon Transcribe (phone fallback)   │
+          │               └───────────────────────┬────────────────────┘
+          │     steps + normalized boxes          │
+          └───────────────────────────────────────┘
+                     │
+                     ▼
+  Overlay highlights the target ─► LEARNER clicks it themselves
+  (click / field change seen by an observe-only hook ─► next step)
+```
+
+The Lambda is pre-warmed when speech detection starts, so its cold start hides behind
+transcription.
+
+### Shared core engine
+
+- **Language:** C++ (CMake + Ninja)
+- **Noise and echo cleanup:** WebRTC Audio Processing
+- **Speech detection:** Silero VAD (ONNX Runtime)
+- **On-device transcription:** whisper.cpp (Core ML + Metal on Apple, CPU elsewhere)
+- **Instruction classification:** MiniLM (ONNX Runtime, Core ML on Apple)
+- **Object tracking:** OpenCV (CSRT tracking, ORB recovery)
+- **Model training:** Python + Hugging Face Transformers, exported to ONNX with Optimum
+- **Bindings:** P/Invoke (C#), JNI (Kotlin), Swift C++ interop
+- **Testing:** behave (feature tests on recorded audio/video clips), GoogleTest (unit tests)
+
+### Windows client
+
+- **Language / framework:** C#, WPF
+- **Mic and loopback capture:** NAudio (WASAPI)
+- **Screenshots:** Windows.Graphics.Capture
+- **Click detection:** low-level mouse hook
+- **Field-change detection:** UI Automation
+- **Read aloud:** System.Speech
+- **Installer:** MSIX
+- **Testing:** xUnit
+
+### macOS client
+
+- **Language / framework:** Swift, SwiftUI / AppKit
+- **Loopback audio and screenshots:** ScreenCaptureKit
+- **Mic capture:** AVAudioEngine
+- **Click detection:** CGEventTap
+- **Field-change detection:** Accessibility API
+- **Read aloud:** AVSpeechSynthesizer
+- **Testing:** XCTest / XCUITest
+
+### iPhone client
+
+- **Language / framework:** Swift, SwiftUI + AVFoundation
+- **Mic capture:** AVAudioEngine
+- **Read aloud:** AVSpeechSynthesizer
+- **Testing:** XCTest / XCUITest (iOS Simulator + physical iPhone)
+
+### Android client (under evaluation)
+
+- **Language / framework:** Kotlin, Jetpack Compose + CameraX
+- **Mic capture:** AudioRecord
+- **Read aloud:** Android TextToSpeech
+- **Testing:** JUnit + Espresso (Android Emulator with webcam)
+
+### AR client (stretch)
+
+- **Language / framework:** C#, Unity + AR Foundation
+- **AR glasses connection:** HoloKit Unity SDK
+- **Testing:** Unity Test Framework
+
+### Cloud / backend
+
+- **Language:** Python
+- **Secure Gemini proxy:** AWS Lambda + API Gateway
+- **Session tokens:** short-lived JWT, issued by Lambda and checked by API Gateway
+- **API key storage:** AWS Secrets Manager
+- **Target location (bounding box + confidence):** Google Gemini API (exact model version still to be named)
+- **Fallback phone transcription:** Amazon Transcribe
+- **Latency:** pre-warm the Lambda when speech detection starts
+- **Testing:** pytest
+
+### Development workflow
+
+- **Version control and CI:** GitHub + GitHub Actions
+
+Not in the repo yet: `core/`, the CMake build, iPhone/Android/AR code, JWT auth, Secrets
+Manager, behave/GoogleTest CI jobs.
 
 ## Scope and requirements (SDP)
 
-From the Software Development Plan. Full text: `Firefly Software Development Plan.pdf`.
+From the Software Development Plan. Full text: the SDP PDF in the repo root.
 
 - **In scope:** SYS-01 speech capture + transcription, SYS-02 instruction boundary detection,
   SYS-03 on-screen target detection, SYS-04 highlight rendering, SYS-05 real-time camera view
@@ -126,6 +225,8 @@ objects), D5 large-print user guide (English + Spanish) and developer docs.
 
 ## Recent changes
 
+- **2026-12-08** · Tech stack replaced with the full per-platform list, plus a diagram of how
+  the clients, the C++ core and AWS connect.
 - **2026-12-08** · Added the tech stack and the SDP's scope, requirement targets, deliverables
   and standards. Mobile is decided (native Swift/Kotlin), so it left Open questions.
 - **2026-12-08** · Shared context hub set up. This doc replaces scattered notes as the team's
