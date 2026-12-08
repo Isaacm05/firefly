@@ -77,6 +77,8 @@ highlights it on the learner's screen, camera view or AR glasses.
 The Lambda is pre-warmed when speech detection starts, so its cold start hides behind
 transcription.
 
+*(optional)* marks tools we may use but haven't committed to.
+
 ### Shared core engine
 
 - **Language:** C++ (CMake + Ninja)
@@ -88,6 +90,7 @@ transcription.
 - **Model training:** Python + Hugging Face Transformers, exported to ONNX with Optimum
 - **Bindings:** P/Invoke (C#), JNI (Kotlin), Swift C++ interop
 - **Testing:** behave (feature tests on recorded audio/video clips), GoogleTest (unit tests)
+- *(optional)* **Python binding for behave:** pybind11 or ctypes
 
 ### Windows client
 
@@ -99,6 +102,7 @@ transcription.
 - **Read aloud:** System.Speech
 - **Installer:** MSIX
 - **Testing:** xUnit
+- *(optional)* **Hide overlay from screen capture:** SetWindowDisplayAffinity
 
 ### macOS client
 
@@ -109,6 +113,7 @@ transcription.
 - **Field-change detection:** Accessibility API
 - **Read aloud:** AVSpeechSynthesizer
 - **Testing:** XCTest / XCUITest
+- *(optional)* **Hide overlay from screen capture:** `sharingType = .none`
 
 ### iPhone client
 
@@ -140,10 +145,15 @@ transcription.
 - **Fallback phone transcription:** Amazon Transcribe
 - **Latency:** pre-warm the Lambda when speech detection starts
 - **Testing:** pytest
+- *(optional)* **Infrastructure as code:** AWS SAM or CDK
+- *(optional)* **Logs and latency monitoring:** CloudWatch
 
 ### Development workflow
 
 - **Version control and CI:** GitHub + GitHub Actions
+- *(optional)* **Linting and secret scanning:** ruff, gitleaks
+- *(optional)* **Privacy verification:** ProcMon (already in the verification plan)
+- *(optional)* **Mac / iPhone / Android distribution:** notarized DMG, TestFlight, Play Console (not yet decided)
 
 Not in the repo yet: `core/`, the CMake build, iPhone/Android/AR code, JWT auth, Secrets
 Manager, behave/GoogleTest CI jobs.
