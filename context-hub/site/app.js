@@ -1,0 +1,343 @@
+const $ = (id) => document.getElementById(id);
+// editing: null, or { start, end, original, label } — the line range of the doc being edited.
+const state = { content: "", sha: null, editing: null, pendingEdit: null };
+
+const creds = () => ({ name: localStorage.getItem("ff-name"), key: localStorage.getItem("ff-key") });
+const slug = (t) => t.toLowerCase().replace(/[`*_]/g, "").trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "section";
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** Line ranges of each "## " section (headings inside code fences don't count). */
+function sections(text) {
+  const lines = text.split("\n");
+  const out = [];
+  let fence = false;
+  lines.forEach((line, i) => {
+    if (/^(```|~~~)/.test(line)) fence = !fence;
+    const m = !fence && line.match(/^## (.+?)\s*#*\s*$/);
+    if (m) {
+      if (out.length) out[out.length - 1].end = i;
+      out.push({ title: m[1], start: i, end: lines.length });
+    }
+  });
+  return out.map((s) => ({ ...s, body: lines.slice(s.start, s.end).join("\n") }));
+}
+
+// Callouts: "> [!DECISION]", "> [!QUESTION]", "> [!WARNING]", "> [!NOTE]", "> [!TIP]".
+// Same syntax GitHub uses for alerts, so the raw file still reads well on GitHub.
+const CALLOUTS = { NOTE: "Note", TIP: "Tip", DECISION: "Decision", QUESTION: "Open question", WARNING: "Warning", IMPORTANT: "Important", CAUTION: "Caution" };
+
+function render(md, target, { editable = false } = {}) {
+  target.innerHTML = DOMPurify.sanitize(marked.parse(md || ""));
+
+  target.querySelectorAll("blockquote").forEach((bq) => {
+    const first = bq.querySelector("p");
+    const m = first && first.innerHTML.match(/^\s*\[!(\w+)\]\s*(<br>)?\s*/i);
+    if (!m || !CALLOUTS[m[1].toUpperCase()]) return;
+    const kind = m[1].toUpperCase();
+    first.innerHTML = first.innerHTML.slice(m[0].length);
+    if (!first.textContent.trim()) first.remove();
+    bq.classList.add("callout", `callout-${kind.toLowerCase()}`);
+    const title = document.createElement("div");
+    title.className = "callout-title";
+    title.textContent = CALLOUTS[kind];
+    bq.prepend(title);
+  });
+
+  const used = new Set();
+  let sectionIndex = 0;
+  target.querySelectorAll("h2, h3").forEach((h) => {
+    let id = slug(h.textContent);
+    while (used.has(id)) id += "-2";
+    used.add(id);
+    h.id = id;
+    const link = document.createElement("a");
+    link.className = "anchor";
+    link.href = `#${id}`;
+    link.title = "Copy link to this section";
+    link.textContent = "#";
+    link.onclick = (e) => {
+      e.preventDefault();
+      history.replaceState(null, "", `#${id}`);
+      navigator.clipboard?.writeText(location.href);
+      setStatus("Link copied");
+    };
+    h.appendChild(link);
+    if (editable && h.tagName === "H2") {
+      const btn = document.createElement("button");
+      btn.className = "section-edit";
+      btn.title = "Edit this section";
+      btn.textContent = "✎";
+      const idx = sectionIndex;
+      btn.onclick = () => requestEdit(idx);
+      h.appendChild(btn);
+    }
+    if (h.tagName === "H2") sectionIndex++;
+  });
+}
+
+function buildToc() {
+  const heads = [...$("view").querySelectorAll("h2, h3")];
+  const label = (h) => h.firstChild.textContent;
+
+  // Right: every heading on the page.
+  $("toc").innerHTML = "";
+  heads.forEach((h) => {
+    const a = document.createElement("a");
+    a.href = `#${h.id}`;
+    a.textContent = label(h);
+    a.className = h.tagName.toLowerCase();
+    a.dataset.target = h.id;
+    $("toc").appendChild(a);
+  });
+
+  // Left: MkDocs-style nav, one entry per section, sub-headings nested under it.
+  $("nav").innerHTML = "";
+  let group = null;
+  heads.forEach((h) => {
+    const a = document.createElement("a");
+    a.href = `#${h.id}`;
+    a.textContent = label(h);
+    a.dataset.target = h.id;
+    if (h.tagName === "H2") {
+      const li = document.createElement("li");
+      li.appendChild(a);
+      group = document.createElement("ul");
+      li.appendChild(group);
+      $("nav").appendChild(li);
+    } else if (group) {
+      const li = document.createElement("li");
+      li.appendChild(a);
+      group.appendChild(li);
+    }
+  });
+  spy();
+}
+
+// Highlight the section being read, in both the left nav and the right TOC.
+function spy() {
+  const heads = [...$("view").querySelectorAll("h2, h3")];
+  let current = heads[0];
+  for (const h of heads) if (h.getBoundingClientRect().top < 140) current = h;
+  if (!current) return;
+  let section = current;
+  while (section && section.tagName !== "H2") section = heads[heads.indexOf(section) - 1];
+  document.querySelectorAll("[data-target]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.target === current.id);
+    a.parentElement.classList.toggle("open", a.closest("#nav") && a.dataset.target === section?.id);
+  });
+}
+window.addEventListener("scroll", () => requestAnimationFrame(spy), { passive: true });
+
+function setStatus(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+async function api(method, body) {
+  const res = await fetch("/api/doc", {
+    method,
+    headers: { "content-type": "application/json", "x-team-key": creds().key || "" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) localStorage.removeItem("ff-key");
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
+  return data;
+}
+
+function showDoc(content, sha) {
+  state.content = content;
+  state.sha = sha;
+  render(content, $("view"), { editable: true });
+  buildToc();
+  if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+}
+
+async function load({ quiet = false } = {}) {
+  try {
+    const data = await api("GET");
+    if (data.historyUrl) $("history").href = data.historyUrl;
+    if (data.sha !== state.sha) showDoc(data.content, data.sha);
+    setStatus(`Up to date · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+  } catch (err) {
+    if (!quiet) setStatus(err.message, true);
+  }
+}
+
+// ---- Editing: the whole doc, or one "## " section spliced back in ----
+
+function requestEdit(sectionIdx) {
+  const { name, key } = creds();
+  if (!name || !key) {
+    state.pendingEdit = sectionIdx;
+    return $("login").showModal();
+  }
+  startEdit(sectionIdx);
+}
+
+function startEdit(sectionIdx) {
+  const lines = state.content.split("\n");
+  let range = { start: 0, end: lines.length, label: "Editing the whole doc" };
+  if (sectionIdx !== null && sectionIdx !== undefined) {
+    const s = sections(state.content)[sectionIdx];
+    if (s) range = { start: s.start, end: s.end, label: `Editing: ${s.title}` };
+  }
+  const original = lines.slice(range.start, range.end).join("\n");
+  state.editing = { ...range, original };
+  $("view").hidden = true;
+  $("editor").hidden = false;
+  $("edit").hidden = true;
+  $("save").hidden = false;
+  $("cancel").hidden = false;
+  document.querySelector("main").classList.add("editing");
+  setStatus(range.label);
+  $("source").value = original;
+  render(original, $("preview"));
+  $("source").focus();
+}
+
+function stopEdit() {
+  state.editing = null;
+  $("view").hidden = false;
+  $("editor").hidden = true;
+  $("edit").hidden = false;
+  $("save").hidden = true;
+  $("cancel").hidden = true;
+  document.querySelector("main").classList.remove("editing");
+}
+
+async function save() {
+  const { start, end, original } = state.editing;
+  const edited = $("source").value;
+  if (edited === original) return stopEdit();
+  const lines = state.content.split("\n");
+  const content = [...lines.slice(0, start), ...edited.replace(/\n+$/, "").split("\n"), ...(end < lines.length ? [""] : []), ...lines.slice(end)]
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+  $("save").disabled = true;
+  setStatus("Saving…");
+  try {
+    const out = await api("PUT", { content, sha: state.sha, author: creds().name, message: "Edit from website" });
+    stopEdit();
+    showDoc(content, out.sha);
+    setStatus("Saved");
+  } catch (err) {
+    if (err.status === 401) setStatus("Wrong team key. Click Edit to enter it again.", true);
+    else if (err.status === 409) setStatus("A teammate or an agent saved first. Copy your edits, then Cancel to reload.", true);
+    else setStatus(err.message, true);
+  } finally {
+    $("save").disabled = false;
+  }
+}
+
+$("edit").onclick = () => requestEdit(null);
+$("cancel").onclick = () => { stopEdit(); state.sha = null; load(); };
+$("save").onclick = save;
+$("source").addEventListener("input", () => render($("source").value, $("preview")));
+$("loginForm").addEventListener("submit", () => {
+  localStorage.setItem("ff-name", $("name").value.trim());
+  localStorage.setItem("ff-key", $("key").value);
+  if (state.pendingEdit !== undefined) { startEdit(state.pendingEdit); state.pendingEdit = undefined; }
+});
+window.addEventListener("beforeunload", (e) => {
+  if (state.editing && $("source").value !== state.editing.original) e.preventDefault();
+});
+
+// ---- Search ----
+
+// Turn a section into readable plain-text lines: one per paragraph, bullet or table row.
+function readableLines(body) {
+  const out = [];
+  let para = [];
+  let sub = null;
+  const clean = (t) => t
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")   // links -> their text
+    .replace(/[*_`]+/g, "")                    // bold, italics, code ticks
+    .replace(/^\s*>\s?/, "")                   // quote markers
+    .replace(/^\s*\[!\w+\]\s*/, "")            // callout tags
+    .replace(/\s+/g, " ").trim();
+  const flush = () => { if (para.length) out.push({ sub, text: clean(para.join(" ")) }); para = []; };
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (/^## /.test(line)) continue;
+    if (/^### /.test(line)) { flush(); sub = clean(line.slice(4)); continue; }
+    if (!line || /^>\s*$/.test(line) || /^>\s*\[!\w+\]\s*$/.test(line)) { flush(); continue; }
+    if (/^\|?\s*:?-{3,}/.test(line)) continue;                       // table divider
+    if (line.startsWith("|")) {                                       // table row -> "A: B"
+      flush();
+      const cells = line.replace(/^\||\|$/g, "").split("|").map((c) => clean(c)).filter(Boolean);
+      if (cells.length) out.push({ sub, text: cells.length > 1 ? `${cells[0]}: ${cells.slice(1).join(" · ")}` : cells[0] });
+      continue;
+    }
+    if (/^([-*+]|\d+\.)\s/.test(line)) { flush(); para = [line.replace(/^([-*+]|\d+\.)\s/, "")]; continue; }
+    if (/^```/.test(line)) continue;
+    para.push(line.replace(/^>\s?/, ""));
+  }
+  flush();
+  return out.filter((l) => l.text);
+}
+
+// Cut a long line to ~170 characters around the match, on word boundaries.
+function excerpt(text, at, len) {
+  if (text.length <= 170) return text;
+  let start = Math.max(0, at - 60);
+  let end = Math.min(text.length, at + len + 110);
+  if (start > 0) start = text.indexOf(" ", start) + 1;
+  if (end < text.length) end = text.lastIndexOf(" ", end);
+  return (start > 0 ? "… " : "") + text.slice(start, end) + (end < text.length ? " …" : "");
+}
+
+function search(q) {
+  const box = $("results");
+  if (q.length < 2) return (box.hidden = true);
+  const needle = q.toLowerCase();
+  const all = [{ title: "Overview", body: state.content.split(/\n## /)[0].replace(/^# .*\n/, "") }, ...sections(state.content)];
+  const groups = [];
+  for (const s of all) {
+    const lines = readableLines(s.body);
+    const matches = [];
+    for (const l of lines) {
+      const at = l.text.toLowerCase().indexOf(needle);
+      if (at !== -1) matches.push({ ...l, text: excerpt(l.text, at, q.length) });
+      if (matches.length === 2) break;
+    }
+    const inTitle = s.title.toLowerCase().includes(needle);
+    if (!matches.length && !inTitle) continue;
+    if (!matches.length && lines[0]) matches.push({ ...lines[0], text: excerpt(lines[0].text, 0, 0) });
+    groups.push({ id: s.title === "Overview" ? "" : slug(s.title), title: s.title, matches });
+  }
+  const mark = (t) => escapeHtml(t).replace(new RegExp(escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), (m) => `<mark>${m}</mark>`);
+  box.innerHTML = groups.length
+    ? `<div class="results-count">${groups.length} section${groups.length > 1 ? "s" : ""} match</div>` +
+      groups.map((g) => `<a href="#${g.id}"><strong>${mark(g.title)}</strong>${g.matches
+        .map((m) => `<span>${m.sub ? `<em>${escapeHtml(m.sub)} › </em>` : ""}${mark(m.text)}</span>`).join("")}</a>`).join("")
+    : `<div class="none">No results for “${escapeHtml(q)}”</div>`;
+  box.hidden = false;
+}
+
+$("search").addEventListener("input", () => search($("search").value.trim()));
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("results").querySelector("a")?.click();
+});
+$("results").addEventListener("click", (e) => {
+  const a = e.target.closest("a");
+  if (!a) return;
+  e.preventDefault();
+  const id = a.getAttribute("href").slice(1);
+  (id ? document.getElementById(id) : $("view")).scrollIntoView({ behavior: "smooth" });
+  history.replaceState(null, "", id ? `#${id}` : location.pathname);
+  $("results").hidden = true;
+  $("search").value = "";
+  $("search").blur();
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) $("results").hidden = true; });
+document.addEventListener("keydown", (e) => {
+  const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
+  if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
+  if (e.key === "Escape") { $("results").hidden = true; $("search").blur(); }
+  if (state.editing && (e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); }
+});
+
+load();
+// Pick up edits from teammates and their AI agents every 20 seconds while reading.
+setInterval(() => { if (!state.editing) load({ quiet: true }); }, 20000);

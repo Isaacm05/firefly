@@ -2,6 +2,14 @@
 
 Purdue ECE 49595 SD (senior design) capstone, Team 4. Voice-guided highlight system: a **helper** speaks an instruction, the app resolves the target and renders a highlight — on a screen, a physical object, or eventually in AR — and the **learner** acts themselves. The app never takes control (no synthetic clicks/keystrokes, ever). Product framing is a helper guiding a learner over an existing call (Zoom/FaceTime/phone); building a new calling platform is explicitly out of scope.
 
+## Shared team context (read first)
+
+Team-wide decisions, open questions and recent changes live in `.firefly/shared-context.md`,
+refreshed from the team doc when a session opens (Claude Code, Codex and Antigravity hooks in
+`.claude/`, `.codex/`, `.agents/`). When this session decides or learns something a teammate
+should know, edit that file in place, keep it readable for humans, and add one dated line
+under `## Recent changes`. The stop hook syncs it to the team website. See `context-hub/README.md`.
+
 ## Team 4 (Team Contract, signed 2026-09-04)
 
 - Natalia Hombs — signal/image processing, networking, embedded systems

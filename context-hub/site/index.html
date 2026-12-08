@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Firefly · Shared Context</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="#"><span class="dot"></span>Firefly <span class="brand-sub">Shared context</span></a>
+    <div class="search">
+      <input id="search" type="search" placeholder="Search  ( / )" autocomplete="off" aria-label="Search the doc">
+      <div id="results" class="results" hidden></div>
+    </div>
+    <div class="status" id="status">Loading…</div>
+    <div class="actions">
+      <button id="edit" class="btn">✎ Edit all</button>
+      <button id="cancel" class="btn ghost" hidden>Cancel</button>
+      <button id="save" class="btn primary" hidden>Save</button>
+    </div>
+  </header>
+
+  <main>
+    <nav class="sidebar" aria-label="Sections">
+      <div class="sidebar-title"><span class="dot"></span>Firefly</div>
+      <ul id="nav"></ul>
+      <a id="history" class="sidebar-foot" target="_blank" rel="noopener">View edit history ↗</a>
+    </nav>
+    <article id="view" class="doc"></article>
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On this page</div>
+      <div id="toc"></div>
+    </aside>
+    <section id="editor" class="editor" hidden>
+      <textarea id="source" spellcheck="true"></textarea>
+      <div id="preview" class="doc"></div>
+    </section>
+  </main>
+
+  <dialog id="login">
+    <form method="dialog" id="loginForm">
+      <h2><span class="dot"></span>Join the Firefly context</h2>
+      <label>Your name <input id="name" required maxlength="60" placeholder="Isaac"></label>
+      <label>Team key <input id="key" type="password" required></label>
+      <p class="muted small">Anyone can read. Editing needs the team key from a teammate. It's saved in this browser only.</p>
+      <button class="btn primary">Continue</button>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

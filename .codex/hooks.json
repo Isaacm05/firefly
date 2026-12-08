@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.firefly/context.mjs\" start codex", "statusMessage": "Loading Firefly shared context" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.firefly/context.mjs\" stop codex", "statusMessage": "Syncing Firefly shared context" }
+        ]
+      }
+    ]
+  }
+}
