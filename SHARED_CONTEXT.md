@@ -41,37 +41,24 @@ highlights it on the learner's screen, camera view or AR glasses.
 
 ### How it connects
 
-```
-  HELPER speaks over Zoom / FaceTime / phone
-        │ call audio
-        ▼
-┌─ LEARNER'S DEVICE ──────────────────────────────────────────────────────────┐
-│                                                                             │
-│  Native client: Windows (C# WPF) · macOS / iPhone (Swift) ·                 │
-│                 Android (Kotlin) · AR (Unity + HoloKit)                     │
-│    mic + loopback capture ──┐                    ┌── screenshot / camera    │
-│                             ▼                    │   frame                  │
-│  ┌─ Shared C++ core (P/Invoke · JNI · Swift interop · Unity plugin) ─────┐  │
-│  │  WebRTC APM ─► Silero VAD ─► whisper.cpp ─► MiniLM: instruction?      │  │
-│  │  (echo/noise)  (speech on/off) (text)        (yes → done talking)     │  │
-│  │                                   │                                   │  │
-│  │  OpenCV CSRT track + ORB recover ◄┼── box (camera / AR mode)          │  │
-│  └───────────────────────────────────┼───────────────────────────────────┘  │
-│                                      │ instruction + image (RAM only)       │
-└──────────────────────────────────────┼──────────────────────────────────────┘
-          ▲                            ▼  HTTPS + short-lived JWT
-          │               ┌─ AWS ──────────────────────────────────────┐
-          │               │ API Gateway (checks JWT) ─► Lambda (Python)│
-          │               │   key in Secrets Manager                   │
-          │               │   ├─► Gemini: bounding box + confidence    │
-          │               │   └─► Amazon Transcribe (phone fallback)   │
-          │               └───────────────────────┬────────────────────┘
-          │     steps + normalized boxes          │
-          └───────────────────────────────────────┘
-                     │
-                     ▼
-  Overlay highlights the target ─► LEARNER clicks it themselves
-  (click / field change seen by an observe-only hook ─► next step)
+```mermaid
+flowchart TD
+  subgraph device["Learner's device (Windows WPF · macOS Swift · iPhone Swift)"]
+    A["1 Speak: helper talks over the call"] --> B["2 Hear: mic + loopback, WebRTC cleanup, Silero VAD, whisper.cpp"]
+    B --> C["MiniLM: instruction or small talk?"]
+    C --> D["Screenshot (RAM only)"]
+  end
+  D -- "instruction + image over HTTPS, short-lived JWT" --> G
+  subgraph aws["AWS"]
+    G["API Gateway (checks JWT)"] --> L["Lambda (Python), key in Secrets Manager"]
+    L --> M["Gemini: bounding box + confidence"]
+    L -.-> T["Amazon Transcribe (fallback)"]
+  end
+  M -- "normalized box" --> E
+  subgraph device2["Learner's device"]
+    E["3 Find: ignore anything under 70% confident"] --> F["4 Show: overlay highlights the target, OpenCV tracking keeps it there"]
+    F --> H["5 Confirm: learner clicks it themselves, observe-only hook sees it, next step"]
+  end
 ```
 
 The Lambda is pre-warmed when speech detection starts, so its cold start hides behind
@@ -229,6 +216,7 @@ objects), D5 large-print user guide (English + Spanish) and developer docs.
 
 ## Recent changes
 
+- **2026-12-08** · "How it connects" is now a drawn Mermaid flowchart (Speak → Hear → Find → Show → Confirm).
 - **2026-12-08** · Tech stack replaced with the full per-platform list, plus a diagram of how
   the clients, the C++ core and AWS connect.
 - **2026-12-08** · Added the tech stack and the SDP's scope, requirement targets, deliverables
