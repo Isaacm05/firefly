@@ -11,19 +11,24 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(here, "../../.firefly/context.mjs");
-const { merge3 } = await import(script);
+const { merge3, blobSha } = await import(script);
 
 function fakeHub(initial) {
-  const doc = { content: initial, sha: sha(initial), puts: [] };
-  function sha(t) { return crypto.createHash("sha1").update(t).digest("hex"); }
+  // stale: a {content, sha} the API serves instead of the real doc (GitHub's read cache).
+  // anonLimited: anonymous API reads get 403, like GitHub's 60/hour limit.
+  const doc = { content: initial, sha: blobSha(initial), puts: [], stale: null, anonLimited: false };
+  const sha = blobSha;
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
+      if (req.method === "GET" && req.url === "/raw/x/y/b/D.md") return res.end(doc.content);
       if (!req.url.startsWith("/repos/x/y/contents/D.md")) { res.statusCode = 404; return res.end("{}"); }
       if (req.method === "GET") {
         assert.match(req.url, /ref=b/);
-        return res.end(JSON.stringify({ content: Buffer.from(doc.content).toString("base64"), sha: doc.sha }));
+        if (doc.anonLimited && !req.headers.authorization) { res.statusCode = 403; return res.end("{}"); }
+        const served = doc.stale || doc;
+        return res.end(JSON.stringify({ content: Buffer.from(served.content).toString("base64"), sha: served.sha }));
       }
       if (req.headers.authorization !== "Bearer k") { res.statusCode = 401; return res.end("{}"); }
       const b = JSON.parse(body);
@@ -42,7 +47,7 @@ function repo(apiBase) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ff-repo-"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
   fs.mkdirSync(path.join(dir, ".firefly"));
-  fs.writeFileSync(path.join(dir, ".firefly/config.json"), JSON.stringify({ apiBase, repo: "x/y", branch: "b", docPath: "D.md" }));
+  fs.writeFileSync(path.join(dir, ".firefly/config.json"), JSON.stringify({ apiBase, rawBase: `${apiBase}/raw`, repo: "x/y", branch: "b", docPath: "D.md" }));
   return dir;
 }
 
@@ -122,6 +127,35 @@ test("without a GitHub login, edits stay local and the agent is told once", asyn
   const out = JSON.parse(await run(dir, "stop", "claude", {}, { FIREFLY_GITHUB_TOKEN: "" }));
   assert.match(out.reason, /not synced/);
   assert.equal(hub.doc.content, DOC);
+  hub.server.close();
+});
+
+test("a stale read right after our own push is not mistaken for a teammate's edit", async () => {
+  const hub = await fakeHub(DOC);
+  const dir = repo(hub.url);
+  await run(dir, "start", "claude", {});
+  const before = { content: hub.doc.content, sha: hub.doc.sha };
+  fs.writeFileSync(path.join(dir, ".firefly/shared-context.md"), DOC.replace("- A\n", "- A\n- B\n"));
+  await run(dir, "stop", "claude", { stop_hook_active: true });
+  hub.doc.stale = before; // GitHub keeps serving the pre-push copy for a while
+  fs.writeFileSync(path.join(dir, ".firefly/shared-context.md"), DOC.replace("- A\n", "- A\n- B\n- C\n"));
+  await run(dir, "stop", "claude", { stop_hook_active: true, session_id: "s2" });
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, ".firefly/shared-context.md"), "utf8"), /<<<<<<</);
+  assert.match(hub.doc.content, /- B\n- C\n/);
+  assert.equal(hub.doc.puts.length, 2);
+  hub.server.close();
+});
+
+test("reads still work when anonymous API reads are rate limited", async () => {
+  const hub = await fakeHub(DOC);
+  hub.doc.anonLimited = true;
+  const dir = repo(hub.url);
+  // With a login: authenticated API read.
+  assert.match(await run(dir, "start", "claude", {}), /## Decisions/);
+  // Without one: falls back to raw.githubusercontent.com.
+  fs.rmSync(path.join(dir, ".firefly/cache"), { recursive: true, force: true });
+  fs.rmSync(path.join(dir, ".firefly/shared-context.md"));
+  assert.match(await run(dir, "start", "claude", {}, { FIREFLY_GITHUB_TOKEN: "" }), /## Decisions/);
   hub.server.close();
 });
 
