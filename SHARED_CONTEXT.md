@@ -211,9 +211,8 @@ objects), D5 large-print user guide (English + Spanish) and developer docs.
 - **Auth:** short-lived session tokens aren't in the API contract or SAM template yet.
 - **Instruction pre-filter:** keep rule-based checks in front of MiniLM, or MiniLM only?
 - **Scope:** move macOS (SYS-07) from "under evaluation" to in scope in the SDP?
-- **Missed click:** if the learner accidentally clicks outside the highlight (or off the
-  screen), the highlight currently just stays where it is. Should Firefly re-check the screen,
-  re-ground the step, nudge the learner, or wait? Related: #75, recovery when the screen changes.
+- **Missed click:** what should happen if the learner accidentally clicks off the target? Today
+  the highlight just stays where it is. Related: #75.
 
 > [!QUESTION]
 > These need a team decision before the Windows client catches up. Add your take under the bullet.
